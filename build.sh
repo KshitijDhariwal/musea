@@ -5,6 +5,9 @@
 #   SIGN_IDENTITY="…"          sign with a certificate instead of ad hoc
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  trap 'echo "::error file=build.sh,line=$LINENO::Stopped at: $BASH_COMMAND"' ERR
+fi
 
 VERSION="${VERSION:-$(cat VERSION)}"
 BUILD="${BUILD:-1}"
@@ -36,6 +39,7 @@ for arch in $ARCHS; do
         file="${line%%:*}"; rest="${line#*:}"; ln="${rest%%:*}"; rest="${rest#*:}"; col="${rest%%:*}"
         echo "::error file=${file#$PWD/},line=$ln,col=$col::${line#*error: }"
       done
+      tail -n 25 "$WORK/build-$arch.log" | while IFS= read -r line; do echo "::warning::$line"; done
     fi
     exit 1
   fi
