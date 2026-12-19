@@ -1435,8 +1435,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.lines = found
             self.setStatus(found.isEmpty ? "No timed lyrics: \(new.title)" : "Ready: \(new.title) (\(found.count) lines)")
         }
+        let source = player
         themeTask = Task { [weak self] in
-            let art = await Artwork.find(new, from: self.player)
+            let art = await Artwork.find(new, from: source)
             guard let self, !Task.isCancelled, self.song == new else { return }
             let id = self.theme.id + 1
             if let art {
