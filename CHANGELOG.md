@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.9.1
+- The full-screen preview now closes with any key or a click, and shows how long is left.
 ## 0.9
 - New app window: the live preview fills the whole window, with controls floating on glass that step aside when you stop moving the mouse.
 - Spotify support: Muséa follows whichever app is playing, Apple Music or Spotify.

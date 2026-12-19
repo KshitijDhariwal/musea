@@ -270,6 +270,7 @@ struct Scene60 {
     var theme = Theme.blank
     var clockStyle = ClockStyle.auto
     var lyricsIn = 1.0         // dips to 0 and back while one song hands over to the next
+    var previewLeft: Double?   // seconds left, only for a preview on the desktop
     var time = 0.0             // runs slowly behind everything
     var fade = 0.0
     var impact = 0.0
@@ -386,6 +387,31 @@ extension ThemeWash {
         let x: Double = 0.5 + 0.42 * sin(time * 0.42 + k * 2.1)
         let y: Double = 0.5 + 0.38 * cos(time * 0.35 + k * 2.6)
         return CGPoint(x: w * CGFloat(x), y: h * CGFloat(y))
+    }
+}
+
+/// Tells you how to leave a desktop preview, with a ring counting down.
+struct PreviewTag: View {
+    var left: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.2), lineWidth: 2)
+                Circle().trim(from: 0, to: left / 20)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 16, height: 16)
+            Text("Preview").font(.system(size: 13, weight: .semibold))
+            Text("Press any key or click to close").font(.system(size: 13)).opacity(0.7)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -537,6 +563,9 @@ struct LyricsView: View {
                 ClockView(day: s.day, clock: s.clock, height: h, design: s.style == .melt ? .default : .serif,
                           style: s.clockStyle)
                     .position(x: w / 2, y: h * CGFloat(ClockView.centre(s.clockStyle)))
+                if let left = s.previewLeft {
+                    PreviewTag(left: left).position(x: w / 2, y: 46)
+                }
                 Text(s.caption)
                     .font(Typeface.swiftUI(size: h * 0.026, italic: true))
                     .foregroundStyle(.white.opacity(0.7))
@@ -1370,7 +1399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
-        w.ignoresMouseEvents = true          // clicks and typing go to the real lock screen
+        w.ignoresMouseEvents = !previewing   // on the lock screen, clicks and typing go to the real lock screen
         w.canBecomeVisibleWithoutLogin = true
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         w.level = NSWindow.Level(rawValue: Int(Int32.max) - 2)
@@ -1501,6 +1530,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Fades our layer away while the keyboard or trackpad is in use, so unlocking looks normal.
+    /// A preview on the desktop closes on any key or click, after a short moment.
+    private func previewTouched(_ now: Date) -> Bool {
+        let kinds: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown]
+        let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1000
+        return idle < now.timeIntervalSince(shownAt) - 0.6
+    }
+
     private func stepAside(_ now: Date) -> Double {
         guard !previewing else { aside = 0; return 0 }
         let kinds: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .scrollWheel]
@@ -1575,8 +1611,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             slots = Sky.slots(for: stageTitle, width: Double(screenSize.width), height: Double(screenSize.height))
         }
 
+        if previewing, window != nil, previewTouched(now) {
+            log("preview closed by the user")
+            previewTimer?.invalidate()
+            endPreview()
+            return
+        }
+
         var s = Scene60()
         s.style = style
+        if previewing, window != nil {
+            s.previewLeft = max(0, 20 - now.timeIntervalSince(shownAt))
+        }
         s.lyricsIn = lyricsIn
         s.clockStyle = options.clockStyle
         s.theme = theme
