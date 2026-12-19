@@ -585,136 +585,6 @@ struct LyricsView: View {
     }
 }
 
-// MARK: - The app window
-
-struct ControlView: View {
-    @ObservedObject var options: Options
-    @ObservedObject var display: Display
-    var tryFullScreen: () -> Void
-
-    private let previewWidth: CGFloat = 640
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            preview
-            HStack(spacing: 10) {
-                ForEach(LyricStyle.allCases) { style in styleButton(style) }
-            }
-            VStack(spacing: 10) {
-                if options.style == .melt || options.style == .surprise {
-                    slider("Beat", "How strongly the liquid moves with the beat", $options.beat, 0...1)
-                    slider("Photo melt", "How far the photo bends. Each cover adjusts this a little.", $options.photoMelt, 0...1)
-                }
-                if options.style != .melt {
-                    slider("Energy", "How far things fly and flash", $options.energy, 0.3...1.7)
-                }
-                slider("Background", "How fast the colours move", $options.speed, 0...2.5)
-                slider("Text size", "How big the lyrics are", $options.textSize, 0.7...1.2)
-            }
-            if options.style == .melt || options.style == .surprise { beatSwitch }
-            if !display.sample { timingRow }
-            Divider()
-            HStack {
-                Toggle("Show on lock screen", isOn: $options.enabled)
-                Toggle("Open when I log in", isOn: $options.opensAtLogin)
-                    .onChange(of: options.opensAtLogin) { _, on in options.setOpensAtLogin(on) }
-                Spacer()
-                Button("Reset Sliders") {
-                    options.energy = 1
-                    options.speed = 1
-                    options.textSize = 1
-                    options.beat = 0.25
-                    options.photoMelt = 0.3
-                }
-                Button("Try Full Screen", action: tryFullScreen)
-            }
-            if !options.loginProblem.isEmpty {
-                Text(options.loginProblem).font(.callout).foregroundStyle(.red)
-            }
-        }
-        .padding(20)
-        .frame(width: previewWidth + 40)
-    }
-
-    private var preview: some View {
-        let scale = previewWidth / max(1, display.screen.width)
-        let height = display.screen.height * scale
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                Color.black
-                if display.windowPreview {
-                    LyricsView(display: display)
-                        .frame(width: display.screen.width, height: display.screen.height)
-                        .scaleEffect(scale)
-                        .frame(width: previewWidth, height: height)
-                }
-            }
-            .frame(width: previewWidth, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            Text(display.sample ? "Showing sample lyrics until music plays" : display.status)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-
-    private var timingRow: some View {
-        HStack(spacing: 10) {
-            Text("Lyrics timing").frame(width: 90, alignment: .leading)
-            Button("Earlier") { options.shiftLyrics(0.25) }
-            Button("Later") { options.shiftLyrics(-0.25) }
-            Text(options.nudgeText).foregroundStyle(.secondary).monospacedDigit()
-            Spacer()
-            if options.nudge != 0 { Button("Reset") { options.shiftLyrics(-options.nudge) } }
-        }
-        .help("If this song's lyrics run early or late, nudge them. Muséa remembers it for this song.")
-    }
-
-    private var beatSwitch: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Follow the real beat", isOn: $options.followsBeat)
-            Text(beatText)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var beatText: String {
-        if !options.followsBeat { return "The liquid moves with the lyrics instead." }
-        if !display.beatNote.isEmpty { return display.beatNote }
-        return "Listens for drums in your Mac's sound. Nothing is recorded or sent."
-    }
-
-    private func styleButton(_ style: LyricStyle) -> some View {
-        let chosen = options.style == style
-        return Button { options.style = style } label: {
-            VStack(spacing: 6) {
-                Image(systemName: style.icon).font(.title2)
-                Text(style.name).font(.callout).lineLimit(1).minimumScaleFactor(0.65)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 10)
-                .fill(chosen ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(chosen ? Color.accentColor : Color.clear, lineWidth: 2))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-
-    private func slider(_ title: String, _ hint: String, _ value: Binding<Double>,
-                        _ range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).frame(width: 90, alignment: .leading)
-            Slider(value: value, in: range).accessibilityLabel(title)
-        }
-        .help(hint)
-    }
-}
-
 // MARK: - First launch
 
 struct WelcomeView: View {
@@ -1029,21 +899,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func openControl() {
         if control == nil {
-            let view = ControlView(options: options, display: display) { [weak self] in self?.startPreview() }
+            let view = StageView(options: options, display: display, now: nowPlaying,
+                                 tryFullScreen: { [weak self] in self?.startPreview() },
+                                 openWelcome: { [weak self] in self?.openWelcome() })
             let hosting = NSHostingView(rootView: view)
-            let w = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
-                             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            let screen = display.screen
+            let width: CGFloat = 960
+            let size = NSSize(width: width, height: (width * screen.height / max(1, screen.width)).rounded())
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
             w.title = "Muséa"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            w.backgroundColor = .black
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentAspectRatio = screen
+            w.contentMinSize = NSSize(width: 640, height: (640 * screen.height / max(1, screen.width)).rounded())
             w.isReleasedWhenClosed = false
             w.contentView = hosting
             w.delegate = self
-            w.center()
+            w.setFrameAutosaveName("MuseaStage")
+            if !w.setFrameUsingName("MuseaStage") { w.center() }
             control = w
         }
         control?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         refreshTimers()
         readMusic()
+        tick()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -1204,7 +1089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func tickWanted() -> Bool {
-        (song != nil && clock.playing) || menuOpen || options.floating && song != nil
+        (song != nil && clock.playing) || menuOpen || options.floating && song != nil || control?.isVisible == true
     }
 
     @objc private func tick() {
