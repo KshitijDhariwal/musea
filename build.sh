@@ -29,7 +29,7 @@ iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icn
 
 parts=()
 for arch in $ARCHS; do
-  echo "Building Muséa $VERSION for $arch…"
+  echo "Building Muséa ${VERSION} for ${arch}…"
   if ! xcrun swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos15.0" \
        Sources/*.swift -o "$WORK/Musea-$arch" 2> "$WORK/build-$arch.log"; then
     cat "$WORK/build-$arch.log"
