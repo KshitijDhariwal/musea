@@ -244,7 +244,7 @@ final class MeltPainter {
         clear = MeltPainter.upload(clearBytes, b, b, device)
     }
 
-    static func font(_ size: Double) -> NSFont { NSFont.systemFont(ofSize: size, weight: .bold) }
+    static func font(_ size: Double) -> NSFont { Typeface.make(size: size, weight: .bold, italic: false, own: .default) }
 
     static func width(_ word: String) -> Double {
         Double(NSAttributedString(string: word, attributes: [.font: font(100)]).size().width)

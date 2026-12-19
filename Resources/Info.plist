@@ -14,6 +14,6 @@
   <key>LSUIElement</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 KshitijDhariwal. MIT License.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Muséa listens for drums in your music so the lock screen can move with the beat. Nothing is recorded.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Muséa reads the song and position from Music to show lyrics in time.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Muséa reads the song and position from Apple Music or Spotify to show lyrics in time.</string>
 </dict>
 </plist>

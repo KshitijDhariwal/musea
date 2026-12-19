@@ -1,5 +1,6 @@
 // App.swift: menu bar app, Music connection and the lock screen window.
 import AppKit
+import Combine
 import CoreImage
 import ServiceManagement
 import SwiftUI
@@ -54,38 +55,6 @@ final class LockLayer {
     func lift(_ windowNumber: Int) {
         let r = addWindows(connection, space, [NSNumber(value: windowNumber)] as CFArray, 7)
         log("lock layer: window \(windowNumber) added, result=\(r)")
-    }
-}
-
-// MARK: - Asking Music what is playing
-
-enum MusicScript {
-    static let source = """
-    (() => {
-      const m = Application('Music');
-      if (!m.running()) return JSON.stringify({state: 'stopped'});
-      const r = {state: String(m.playerState())};
-      try { r.pos = m.playerPosition(); r.t = Date.now(); } catch (e) {}
-      try {
-        const c = m.currentTrack;
-        r.name = c.name(); r.artist = c.artist(); r.album = c.album(); r.duration = c.duration();
-      } catch (e) {}
-      return JSON.stringify(r);
-    })()
-    """
-
-    /// Blocking, so call it off the main thread. The first call waits for the permission prompt.
-    static func read() -> (reading: MusicReading?, error: String) {
-        let p = Process(), out = Pipe(), err = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-l", "JavaScript", "-e", source]
-        p.standardOutput = out
-        p.standardError = err
-        do { try p.run() } catch { return (nil, "\(error)") }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
-        return (try? JSONDecoder().decode(MusicReading.self, from: data), errText)
     }
 }
 
@@ -175,6 +144,9 @@ final class Options: ObservableObject {
     @Published var photoMelt: Double { didSet { store.set(photoMelt, forKey: "photoMelt") } }
     @Published var followsBeat: Bool { didSet { store.set(followsBeat, forKey: "followsBeat") } }
     @Published var enabled: Bool { didSet { store.set(enabled, forKey: "enabled") } }
+    @Published var font: LyricFont { didSet { store.set(font.rawValue, forKey: "font"); Typeface.choice = font } }
+    @Published var clockStyle: ClockStyle { didSet { store.set(clockStyle.rawValue, forKey: "clockStyle") } }
+    @Published var floating: Bool { didSet { store.set(floating, forKey: "floating") } }
     @Published var opensAtLogin: Bool
     @Published var loginProblem = ""
     @Published var nudge = 0.0          // seconds this song's lyrics are moved earlier (+) or later (-)
@@ -194,6 +166,10 @@ final class Options: ObservableObject {
         }
         style = LyricStyle(rawValue: saved.string(forKey: "style") ?? "") ?? .melt
         enabled = saved.object(forKey: "enabled") as? Bool ?? true
+        font = LyricFont(rawValue: saved.string(forKey: "font") ?? "") ?? .auto
+        clockStyle = ClockStyle(rawValue: saved.string(forKey: "clockStyle") ?? "") ?? .auto
+        floating = saved.object(forKey: "floating") as? Bool ?? false
+        Typeface.choice = font
         energy = saved.object(forKey: "energy") as? Double ?? 1
         speed = saved.object(forKey: "speed") as? Double ?? 1
         textSize = saved.object(forKey: "textSize") as? Double ?? 1
@@ -292,6 +268,8 @@ struct Scene60 {
     var caption = ""           // the artist, under a song title
     var day = "", clock = ""
     var theme = Theme.blank
+    var clockStyle = ClockStyle.auto
+    var lyricsIn = 1.0         // dips to 0 and back while one song hands over to the next
     var time = 0.0             // runs slowly behind everything
     var fade = 0.0
     var impact = 0.0
@@ -408,23 +386,6 @@ extension ThemeWash {
         let x: Double = 0.5 + 0.42 * sin(time * 0.42 + k * 2.1)
         let y: Double = 0.5 + 0.38 * cos(time * 0.35 + k * 2.6)
         return CGPoint(x: w * CGFloat(x), y: h * CGFloat(y))
-    }
-}
-
-struct ClockView: View {
-    var day: String
-    var clock: String
-    var height: CGFloat
-    var design = Font.Design.serif
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(day).font(.system(size: height * 0.026, weight: .medium, design: design))
-            Text(clock).font(.system(size: height * 0.12, weight: .medium, design: design)).monospacedDigit()
-        }
-        .foregroundStyle(.white.opacity(0.92))
-        .shadow(color: .black.opacity(0.3), radius: 8)
-        .fixedSize()
     }
 }
 
@@ -563,20 +524,26 @@ struct LyricsView: View {
                         .id(s.theme.id)
                         .transition(.opacity)
                 }
-                switch s.style {
-                case .melt: EmptyView()
-                case .stardust: dust(s)
-                case .constellation: SkyView(scene: s)
-                default: chaos(s, w, h).offset(shake)
+                Group {
+                    switch s.style {
+                    case .melt: EmptyView()
+                    case .stardust: dust(s)
+                    case .constellation: SkyView(scene: s)
+                    default: chaos(s, w, h).offset(shake)
+                    }
                 }
-                ClockView(day: s.day, clock: s.clock, height: h, design: s.style == .melt ? .default : .serif)
-                    .position(x: w / 2, y: h * 0.145)
+                .opacity(s.lyricsIn)
+                .blur(radius: 10 * (1 - s.lyricsIn))
+                ClockView(day: s.day, clock: s.clock, height: h, design: s.style == .melt ? .default : .serif,
+                          style: s.clockStyle)
+                    .position(x: w / 2, y: h * CGFloat(ClockView.centre(s.clockStyle)))
                 Text(s.caption)
-                    .font(.system(size: h * 0.026, weight: .regular, design: .serif).italic())
+                    .font(Typeface.swiftUI(size: h * 0.026, italic: true))
                     .foregroundStyle(.white.opacity(0.7))
                     .shadow(color: .black.opacity(0.4), radius: 5)
                     .lineLimit(1)
                     .frame(width: w * 0.7)
+                    .opacity(s.lyricsIn)
                     .position(x: w / 2, y: h * CGFloat(s.captionY))
             }
             .opacity(s.fade)
@@ -792,7 +759,7 @@ struct WelcomeView: View {
     private var intro: some View {
         VStack(spacing: 12) {
             Text("Welcome to Muséa").font(.largeTitle.weight(.semibold))
-            Text("When a song plays in Apple Music and you lock your Mac, Muséa shows its lyrics on your lock screen, in time with the music.")
+            Text("When a song plays in Apple Music or Spotify and you lock your Mac, Muséa shows its lyrics on your lock screen, in time with the music.")
                 .multilineTextAlignment(.center)
             Text("To find lyrics and covers, Muséa looks up the song's title and artist online. Everything else stays on your Mac.")
                 .font(.callout)
@@ -805,7 +772,7 @@ struct WelcomeView: View {
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Two quick permissions").font(.title2.weight(.semibold)).frame(maxWidth: .infinity)
-            permission("Apple Music", "To see which song is playing and how far in it is.",
+            permission("Apple Music and Spotify", "To see which song is playing and how far in it is.",
                        askedMusic ? "If macOS asks, click OK." : nil) {
                 askedMusic = true
                 askMusic()
@@ -838,7 +805,7 @@ struct WelcomeView: View {
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Try it").font(.title2.weight(.semibold)).frame(maxWidth: .infinity)
-            Text("1. Play a song in Apple Music.")
+            Text("1. Play a song in Apple Music or Spotify.")
             Text("2. Lock your Mac with Control + Command + Q.")
             Text("3. Watch the lyrics. Touch the keyboard or trackpad to unlock as usual.")
             HStack {
@@ -854,19 +821,7 @@ struct WelcomeView: View {
     }
 }
 
-enum Typeface {
-    static func font(size: Double, key: Bool, italic: Bool) -> NSFont {
-        let plain = NSFont.systemFont(ofSize: size, weight: key ? .bold : italic ? .regular : .medium)
-        var d = plain.fontDescriptor.withDesign(.serif) ?? plain.fontDescriptor
-        if italic { d = d.withSymbolicTraits(.italic) }
-        return NSFont(descriptor: d, size: size) ?? plain
-    }
-
-    static func measure(_ word: String, _ key: Bool, _ italic: Bool) -> (Double, Double) {
-        let s = NSAttributedString(string: word, attributes: [.font: font(size: 100, key: key, italic: italic)]).size()
-        return (Double(s.width), Double(s.height))
-    }
-
+extension Typeface {
     /// Draws one bold word into a picture and lists points inside its letters, for Stardust.
     static func stamp(_ w: RowWord) -> (glyph: Glyph, points: [Dot])? {
         let text = NSAttributedString(string: w.text, attributes: [
@@ -909,6 +864,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var control: NSWindow?
     private var welcome: NSWindow?
     private let updater = Updater()
+    private let nowPlaying = NowPlaying()
+    private let floating = FloatingLyrics()
+    private var fontItems: [NSMenuItem] = []
+    private var clockItems: [NSMenuItem] = []
+    private let floatingItem = NSMenuItem(title: "Floating Lyrics", action: nil, keyEquivalent: "")
+    private var tickTimer: Timer?
+    private var menuOpen = false
+    private var iconPhase = 0.0, iconSwell = 0.0, iconLine = -1
+    private var iconBeat = Date.distantPast
+    private var iconStill = false
+    private var watching: AnyCancellable?
+    private var headerView: NSView?
     private var styleItems: [NSMenuItem] = []
     private let pauseItem = NSMenuItem(title: "Pause Muséa", action: nil, keyEquivalent: "")
     private let timingLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -919,7 +886,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
 
     private var song: Song?
-    private var heardFromMusic = false
+    private var leaving: (title: String, artist: String, lines: [LyricLine], pos: Double, at: Date)?
+    private var songChangedAt = Date.distantPast
+    private var heardFromMusic = false        // the current player has broadcast at least once
+    private var player = Player.music
     private var lines: [LyricLine] = []
     private var clock = PlayClock()
     private var lyricsTask: Task<Void, Never>?
@@ -973,9 +943,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if layer == nil { log("lock layer: NOT AVAILABLE on this macOS") }
 
         let center = DistributedNotificationCenter.default()
-        center.addObserver(self, selector: #selector(musicChanged(_:)),
-                           name: Notification.Name("com.apple.Music.playerInfo"), object: nil,
-                           suspensionBehavior: .deliverImmediately)
+        for p in Player.allCases {
+            center.addObserver(self, selector: #selector(musicChanged(_:)), name: p.notification, object: nil,
+                               suspensionBehavior: .deliverImmediately)
+        }
         center.addObserver(self, selector: #selector(screenLocked),
                            name: Notification.Name("com.apple.screenIsLocked"), object: nil,
                            suspensionBehavior: .deliverImmediately)
@@ -993,6 +964,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         readMusic()
         updater.start()
+        watching = options.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.refreshTimers() }
+        }
     }
 
     // MARK: First launch
@@ -1024,13 +998,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Asking Music anything makes macOS show its permission message.
+    /// Asking each player anything makes macOS show its permission message.
     private func askForMusic() {
-        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
-        if !running {
+        let running = Player.allCases.filter(\.running)
+        if running.isEmpty {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Music.app"),
                                                configuration: NSWorkspace.OpenConfiguration())
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (running ? 0 : 3)) { self.readMusic() }
+        let wait: Double = running.isEmpty ? 3 : 0
+        for p in running.isEmpty ? [Player.music] : running {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) { _ = p.read() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait + 1) { self.readMusic() }
     }
 
     /// Listening briefly makes macOS show its permission message for sound.
@@ -1076,12 +1055,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if needed, drawTimer == nil {
             lastDraw = Date()
             drawTimer = startTimer(every: 1.0 / 60, #selector(draw))
-            readTimer = startTimer(every: 3, #selector(readMusic))
-        } else if !needed {
+        } else if !needed, drawTimer != nil {
             drawTimer?.invalidate(); drawTimer = nil
-            readTimer?.invalidate(); readTimer = nil
             followBeat(false)
         }
+        // Floating lyrics also need the position checked now and then, in case of a skip.
+        let reading = needed || (options.floating && song != nil)
+        if reading, readTimer == nil {
+            readTimer = startTimer(every: 3, #selector(readMusic))
+        } else if !reading {
+            readTimer?.invalidate(); readTimer = nil
+        }
+        refreshTick()
     }
 
     private static func format(_ template: String) -> DateFormatter {
@@ -1094,12 +1079,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func buildMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = AppDelegate.menuIcon()
+        statusItem.button?.image = MenuIcon.image(phase: 0, swell: 0, moving: false)
         statusItem.button?.toolTip = "Muséa"
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        statusLine.isEnabled = false
+        let header = NSHostingView(rootView: MenuHeader(now: nowPlaying))
+        header.frame = NSRect(origin: .zero, size: header.fittingSize)
+        statusLine.view = header
+        headerView = header
         menu.addItem(statusLine)
         menu.addItem(.separator())
 
@@ -1138,6 +1126,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let timingRoot = NSMenuItem(title: "Lyrics Timing", action: nil, keyEquivalent: "")
         timingRoot.submenu = timingMenu
         menu.addItem(timingRoot)
+
+        func choices(_ title: String, _ list: [(String, String)], _ action: Selector) -> (NSMenuItem, [NSMenuItem]) {
+            let sub = NSMenu()
+            let made = list.map { name, raw -> NSMenuItem in
+                let one = item(name, action)
+                one.representedObject = raw
+                sub.addItem(one)
+                return one
+            }
+            let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            root.submenu = sub
+            return (root, made)
+        }
+        let fonts = choices("Font", LyricFont.allCases.map { ($0.name, $0.rawValue) }, #selector(pickFont(_:)))
+        fontItems = fonts.1
+        menu.addItem(fonts.0)
+        let clocks = choices("Clock", ClockStyle.allCases.map { ($0.name, $0.rawValue) }, #selector(pickClock(_:)))
+        clockItems = clocks.1
+        menu.addItem(clocks.0)
+        floatingItem.action = #selector(toggleFloating)
+        floatingItem.target = self
+        menu.addItem(floatingItem)
         menu.addItem(.separator())
 
         menu.addItem(item("Welcome Guide", #selector(openWelcome)))
@@ -1149,31 +1159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusItem.menu = menu
     }
 
-    /// A small circle with a wave, drawn in the menu bar's own colour.
-    private static func menuIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { box in
-            NSColor.black.set()
-            let ring = NSBezierPath(ovalIn: box.insetBy(dx: 1.6, dy: 1.6))
-            ring.lineWidth = 1.5
-            ring.stroke()
-            NSBezierPath(ovalIn: box.insetBy(dx: 3.4, dy: 3.4)).addClip()
-            let wave = NSBezierPath()
-            wave.move(to: NSPoint(x: 0, y: 0))
-            for i in 0...36 {
-                let x = CGFloat(i) * 0.5
-                wave.line(to: NSPoint(x: x, y: 8.2 + 1.3 * sin(x * 0.8)))
-            }
-            wave.line(to: NSPoint(x: 18, y: 0))
-            wave.close()
-            wave.fill()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = "Muséa"
-        return image
-    }
-
     func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in fontItems { item.state = (item.representedObject as? String) == options.font.rawValue ? .on : .off }
+        for item in clockItems { item.state = (item.representedObject as? String) == options.clockStyle.rawValue ? .on : .off }
+        floatingItem.state = options.floating ? .on : .off
+        tick()
+        if let headerView { headerView.setFrameSize(headerView.fittingSize) }
         for item in styleItems {
             item.state = (item.representedObject as? String) == options.style.rawValue ? .on : .off
         }
@@ -1181,6 +1172,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         timingLabel.title = song == nil ? "No song playing" : "This song: " + options.nudgeText
         for item in timingItems { item.isEnabled = song != nil }
         timingItems.last?.isEnabled = song != nil && options.nudge != 0
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+        refreshTick()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+    }
+
+    @objc private func pickFont(_ sender: NSMenuItem) {
+        if let font = LyricFont(rawValue: sender.representedObject as? String ?? "") { options.font = font }
+    }
+
+    @objc private func pickClock(_ sender: NSMenuItem) {
+        if let style = ClockStyle(rawValue: sender.representedObject as? String ?? "") { options.clockStyle = style }
+    }
+
+    @objc private func toggleFloating() {
+        options.floating.toggle()
+    }
+
+    // MARK: Now playing, the menu bar icon and floating lyrics
+
+    /// Starts the light 15-a-second tick when something needs it. It stops itself.
+    private func refreshTick() {
+        guard tickTimer == nil, tickWanted() else { return }
+        tickTimer = startTimer(every: 1.0 / 15, #selector(tick))
+    }
+
+    private func tickWanted() -> Bool {
+        (song != nil && clock.playing) || menuOpen || options.floating && song != nil
+    }
+
+    @objc private func tick() {
+        let now = Date()
+        let pos = clock.position(now) + options.nudge
+        let index = LRC.index(in: lines, at: pos)
+        let text = index.map { lines[$0].text } ?? ""
+        let playing = song != nil && clock.playing
+
+        let n = nowPlaying
+        func set<T: Equatable>(_ path: ReferenceWritableKeyPath<NowPlaying, T>, _ value: T) {
+            if n[keyPath: path] != value { n[keyPath: path] = value }
+        }
+        set(\.title, song?.cleanTitle ?? "")
+        set(\.artist, song?.artist ?? "")
+        set(\.source, song == nil ? "" : player.name)
+        set(\.playing, playing)
+        set(\.hasLyrics, !lines.isEmpty)
+        set(\.length, song?.duration ?? 0)
+        set(\.status, display.status)
+        let shownTime = (pos - options.nudge).rounded(.down)
+        if menuOpen || abs(n.elapsed - shownTime) >= 1 { set(\.elapsed, shownTime) }
+        if n.lineID != (index ?? -1) || n.line != text {
+            n.lineID = index ?? -1
+            n.line = text
+        }
+        if n.cover !== theme.cover { n.cover = theme.cover }
+        let tint = Theme.color(theme.tones[0], maxSaturation: 0.55, brightness: 0.85)
+        if n.tint != tint { n.tint = tint }
+
+        // The icon flows while music plays and swells on each line, or on each real beat when one is heard.
+        if playing {
+            if let index, index != iconLine, !text.isEmpty { iconSwell = 1 }
+            iconLine = index ?? -1
+            if earOn, let last = ear.heard().beats.last, last.at > iconBeat {
+                iconBeat = last.at
+                iconSwell = max(iconSwell, min(1, last.strength))
+            }
+            iconPhase += 0.22 + 0.3 * iconSwell
+            iconSwell *= 0.86
+            statusItem.button?.image = MenuIcon.image(phase: iconPhase, swell: iconSwell, moving: true)
+            iconStill = false
+        } else if !iconStill {
+            statusItem.button?.image = MenuIcon.image(phase: 0, swell: 0, moving: false)
+            iconStill = true
+        }
+
+        let wantFloat = options.floating && playing && !lines.isEmpty && window == nil
+        floating.update(want: wantFloat, now: n) { [weak self] in self?.options.floating = false }
+
+        if !tickWanted() {
+            tickTimer?.invalidate()
+            tickTimer = nil
+            floating.update(want: false, now: n) {}
+            if !iconStill {
+                statusItem.button?.image = MenuIcon.image(phase: 0, swell: 0, moving: false)
+                iconStill = true
+            }
+        }
     }
 
     @objc private func pickStyle(_ sender: NSMenuItem) {
@@ -1204,7 +1287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         let credits = NSAttributedString(
-            string: "By KshitijDhariwal · github.com/KshitijDhariwal/musea\n\nLyrics from LRCLIB. Covers from Apple Music. Lock screen window technique from SkyLightWindow by Lakr233 (MIT License).",
+            string: "By KshitijDhariwal · github.com/KshitijDhariwal/musea\n\nLyrics from LRCLIB. Covers from Apple Music and Spotify. Lock screen window technique from SkyLightWindow by Lakr233 (MIT License).",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Muséa",
@@ -1246,8 +1329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func setStatus(_ text: String) {
-        guard statusLine.title != text else { return }
-        statusLine.title = text
+        guard display.status != text else { return }
         display.status = text
         log("status: \(text)")
     }
@@ -1255,22 +1337,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: Music
 
     @objc private func musicChanged(_ note: Notification) {
+        let from: Player = note.name == Player.spotify.notification ? .spotify : .music
+        let heard = from.parse(note.userInfo ?? [:])
+        if from != player {
+            // The other app only takes over when it starts playing.
+            guard heard.state == "playing" else { return }
+            log("now following \(from.name)")
+            player = from
+            heardFromMusic = false
+        }
         heardFromMusic = true
-        let info = note.userInfo ?? [:]
-        let state = (info["Player State"] as? String ?? "").lowercased()
-        if state == "stopped" {
+        if heard.state == "stopped" {
             setSong(nil)
             clock = PlayClock()
             refreshAwake()
             return
         }
-        if let title = info["Name"] as? String {
-            let milliseconds = (info["Total Time"] as? NSNumber)?.doubleValue ?? 0
-            setSong(Song(title: title, artist: info["Artist"] as? String ?? "",
-                         album: info["Album"] as? String ?? "", duration: milliseconds / 1000))
-        }
+        if let new = heard.song { setSong(new) }
         let now = Date()
-        clock = PlayClock(base: clock.position(now), at: now, playing: state == "playing")
+        clock = PlayClock(base: heard.position ?? clock.position(now), at: now, playing: heard.state == "playing")
         refreshAwake()
         readMusic()
     }
@@ -1278,38 +1363,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func readMusic() {
         if earOn { ear.followOutput() }
         if reading { readAgain = true; return }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty else {
-            if song == nil { setStatus("Play a song in Music") }
+        if !player.running && player.other.running {
+            player = player.other
+            heardFromMusic = false
+        }
+        guard player.running else {
+            if song == nil { setStatus("Play a song in Apple Music or Spotify") }
             return
         }
         reading = true
-        let songWhenAsked = song
+        let songWhenAsked = song, who = player
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = MusicScript.read()
+            let result = who.read()
             DispatchQueue.main.async {
                 self.reading = false
-                self.apply(result.reading, error: result.error, askedFor: songWhenAsked)
+                self.apply(result.reading, error: result.error, askedFor: songWhenAsked, from: who)
                 if self.readAgain { self.readAgain = false; self.readMusic() }
             }
         }
     }
 
-    private func apply(_ r: MusicReading?, error: String, askedFor: Song?) {
+    private func apply(_ r: MusicReading?, error: String, askedFor: Song?, from: Player) {
+        guard from == player else { return }
         guard let r else {
-            log("could not read Music: \(error)")
+            log("could not read \(from.name): \(error)")
             if error.contains("-1743") {
-                setStatus("Allow Music in System Settings > Privacy & Security > Automation")
+                setStatus("Allow \(from.name) in System Settings > Privacy & Security > Automation")
             }
             return
         }
         // Music can report an old or missing track for streamed songs,
-        // so its own broadcasts win once one has arrived.
+        // so the app's own broadcasts win once one has arrived.
         if !heardFromMusic, let name = r.name {
             setSong(Song(title: name, artist: r.artist ?? "", album: r.album ?? "", duration: r.duration ?? 0))
         } else if askedFor != song {
             return   // the song changed while we were asking
         }
-        if song == nil { setStatus("Play a song in Music") }
+        if song == nil { setStatus("Play a song in Apple Music or Spotify") }
         let playing = r.state == "playing"
         if let pos = r.pos, let t = r.t {
             clock = PlayClock(base: pos, at: Date(timeIntervalSince1970: t / 1000), playing: playing)
@@ -1322,13 +1412,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func setSong(_ new: Song?) {
         guard new != song else { return }
+        // Keep the old song's words a moment, so they can sink before the new one rises.
+        if let old = song, new != nil {
+            let now = Date()
+            leaving = (title: old.cleanTitle, artist: old.artist, lines: lines,
+                       pos: clock.position(now) + options.nudge, at: now)
+        } else {
+            leaving = nil
+        }
+        songChangedAt = Date()
         song = new
         options.useSong(new.map { $0.title + "|" + $0.artist } ?? "")
         lines = []
         clock = PlayClock(base: 0, at: Date(), playing: clock.playing)
         lyricsTask?.cancel()
         themeTask?.cancel()
-        guard let new else { setStatus("Play a song in Music"); return }
+        guard let new else { setStatus("Play a song in Apple Music or Spotify"); return }
         setStatus("Finding lyrics: \(new.title)")
         lyricsTask = Task { [weak self] in
             let found = await Lyrics.find(new)
@@ -1337,7 +1436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.setStatus(found.isEmpty ? "No timed lyrics: \(new.title)" : "Ready: \(new.title) (\(found.count) lines)")
         }
         themeTask = Task { [weak self] in
-            let art = await Artwork.find(new)
+            let art = await Artwork.find(new, from: self.player)
             guard let self, !Task.isCancelled, self.song == new else { return }
             let id = self.theme.id + 1
             if let art {
@@ -1431,6 +1530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Asks macOS to keep the display on, only while lyrics are showing and music is playing.
     private func refreshAwake() {
+        refreshTick()
         let want = window != nil && clock.playing
         if want, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
@@ -1564,11 +1664,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         stageTitle = sample ? "Muséa" : song?.cleanTitle ?? ""
         stageArtist = sample ? "Sample lyrics" : song?.artist ?? ""
         stageLines = sample ? Sample.lines : lines
-        let pos = sample
+        var pos = sample
             ? now.timeIntervalSince(started).truncatingRemainder(dividingBy: Sample.length)
             : clock.position(now) + options.nudge
+        // Between songs: the old words sink for half a second, then the new song surfaces.
+        let handover = now.timeIntervalSince(songChangedAt)
+        var lyricsIn = 1.0
+        if !sample, let old = leaving, handover < 0.5 {
+            stageTitle = old.title
+            stageArtist = old.artist
+            stageLines = old.lines
+            pos = old.pos + handover
+            lyricsIn = 1 - Motion.smooth(handover / 0.5)
+        } else if !sample, handover < 1.4 {
+            lyricsIn = Motion.smooth((handover - 0.5) / 0.9)
+        }
+        if handover >= 0.5 { leaving = nil }
         let style = options.style.resolved(for: stageTitle)
-        let key = "\(sample)|\(stageTitle)|\(stageArtist)|\(lines.count)|\(theme.id)|\(style.rawValue)|\(options.textSize)|\(screenSize)|\(window != nil)|\(meltScale)"
+        let key = "\(sample)|\(stageTitle)|\(stageArtist)|\(lines.count)|\(theme.id)|\(style.rawValue)|\(options.textSize)|\(options.font.rawValue)|\(screenSize)|\(window != nil)|\(meltScale)"
         if key != layoutKey {
             layoutKey = key
             ready = [:]; rows = [:]; dust = [:]
@@ -1578,6 +1691,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         var s = Scene60()
         s.style = style
+        s.lyricsIn = lyricsIn
+        s.clockStyle = options.clockStyle
         s.theme = theme
         s.energy = options.energy
         s.area = LyricsView.area(textSize: options.textSize)
@@ -1624,7 +1739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else if want, Date().timeIntervalSince(earSince) > 6 {
             let silent = ear.heard().loudest < 0.0005
             if silent && !earWide {
-                log("ear: Music is silent, trying all sound")
+                log("ear: \(player.name) is silent, trying all sound")
                 earWide = true
                 earSince = Date()
                 ear.start(music: nil)
@@ -1638,7 +1753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func musicProcess() -> pid_t? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").first?.processIdentifier
+        player.app?.processIdentifier
     }
 
     private func meltLine(_ index: Int) -> MeltLine? {
@@ -1734,11 +1849,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for w in meltNow?.words ?? [] where w.index < 44 {
             if current == -2 {
                 let wave: Double = max(0, sin(clockTime * 4 - Double(w.index) * 0.8))
-                risen[w.index] = Float(0.35 + 0.6 * wave)
+                risen[w.index] = Float((0.35 + 0.6 * wave) * s.lyricsIn)
                 continue
             }
             let t = age - w.time - 0.06
-            risen[w.index] = Float(Motion.smooth(t / 0.34))
+            risen[w.index] = Float(Motion.smooth(t / 0.34) * s.lyricsIn)
             if current >= 0, t > 0, t < 2.5 {
                 drops.append((x: (w.x - wide / 2) * unit / 520, y: (w.y - high / 2) * unit / 520, age: t))
             }
@@ -1917,9 +2032,14 @@ struct Art {
 
 enum Artwork {
     /// Asks Music first. Streamed songs often give nothing, so Apple's public song search is the backup.
-    static func find(_ song: Song) async -> Art? {
-        if let data = await fromMusic(song.title), let art = make(data) {
+    static func find(_ song: Song, from player: Player) async -> Art? {
+        if player == .music, let data = await fromMusic(song.title), let art = make(data) {
             log("artwork: from Music")
+            return art
+        }
+        if player == .spotify, let link = await Player.spotifyArtwork(title: song.title),
+           let data = try? await URLSession.shared.data(from: link).0, let art = make(data) {
+            log("artwork: from Spotify")
             return art
         }
         if let data = await fromSearch(song), let art = make(data) {
