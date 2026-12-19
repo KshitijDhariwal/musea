@@ -1,0 +1,64 @@
+name: Build
+
+# Every push is built on a Mac to catch mistakes.
+# Pushing a tag like v0.8 also publishes a Release, which Muséa installs as an update.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      HAS_CERT: ${{ secrets.MUSEA_CERT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sw_vers
+          xcrun swiftc --version
+
+      - name: Load the Muséa signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          MUSEA_CERT: ${{ secrets.MUSEA_CERT }}
+          MUSEA_CERT_PASSWORD: ${{ secrets.MUSEA_CERT_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/musea.keychain-db"
+          echo "$MUSEA_CERT" | base64 --decode > "$RUNNER_TEMP/musea.p12"
+          security create-keychain -p musea "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p musea "$KC"
+          security import "$RUNNER_TEMP/musea.p12" -k "$KC" -P "$MUSEA_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k musea "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID=$(security find-identity -p codesigning "$KC" | awk '/\)/ {print $2; exit}')
+          echo "Certificate: $ID"
+          echo "SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/musea.p12"
+
+      - name: Build
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          BUILD="$GITHUB_RUN_NUMBER" ARCHS="arm64 x86_64" ./build.sh
+          cd build && ditto -c -k --keepParent "Muséa.app" Musea.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Musea
+          path: build/Musea.zip
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="$(awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md)"
+          gh release create "$GITHUB_REF_NAME" build/Musea.zip --title "Muséa ${GITHUB_REF_NAME#v}" --notes "${NOTES:-Muséa ${GITHUB_REF_NAME#v}}"
