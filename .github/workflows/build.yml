@@ -1,11 +1,11 @@
 name: Build
 
 # Every push is built on a Mac to catch mistakes.
-# Pushing a tag like v0.8 also publishes a Release, which Muséa installs as an update.
+# When main has a VERSION with no Release yet, the build is published as that Release,
+# which Muséa then offers as an update.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -44,9 +44,19 @@ jobs:
           echo "SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
           rm "$RUNNER_TEMP/musea.p12"
 
+      - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(tr -d ' \n' < VERSION)"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && ! gh release view "v$V" >/dev/null 2>&1; then
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+            echo "::notice::Publishing Muséa $V"
+          fi
+
       - name: Build
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
           if ! BUILD="$GITHUB_RUN_NUMBER" ARCHS="arm64 x86_64" bash -x ./build.sh > "$RUNNER_TEMP/build.log" 2>&1; then
             cat "$RUNNER_TEMP/build.log"
             grep '^::error' "$RUNNER_TEMP/build.log" || true
@@ -62,9 +72,10 @@ jobs:
           path: build/Musea.zip
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="$(awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md)"
-          gh release create "$GITHUB_REF_NAME" build/Musea.zip --title "Muséa ${GITHUB_REF_NAME#v}" --notes "${NOTES:-Muséa ${GITHUB_REF_NAME#v}}"
+          NOTES="$(awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md)"
+          gh release create "v$VERSION" build/Musea.zip --target "$GITHUB_SHA" \
+            --title "Muséa $VERSION" --notes "${NOTES:-Muséa $VERSION}"
