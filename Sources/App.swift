@@ -169,7 +169,6 @@ final class Options: ObservableObject {
         font = LyricFont(rawValue: saved.string(forKey: "font") ?? "") ?? .auto
         clockStyle = ClockStyle(rawValue: saved.string(forKey: "clockStyle") ?? "") ?? .auto
         floating = saved.object(forKey: "floating") as? Bool ?? false
-        Typeface.choice = font
         energy = saved.object(forKey: "energy") as? Double ?? 1
         speed = saved.object(forKey: "speed") as? Double ?? 1
         textSize = saved.object(forKey: "textSize") as? Double ?? 1
@@ -177,6 +176,7 @@ final class Options: ObservableObject {
         photoMelt = saved.object(forKey: "photoMelt") as? Double ?? 0.3
         followsBeat = saved.object(forKey: "followsBeat") as? Bool ?? true
         opensAtLogin = SMAppService.mainApp.status == .enabled
+        Typeface.choice = font
     }
 
     /// Called when the song changes, so its own timing nudge comes back.
