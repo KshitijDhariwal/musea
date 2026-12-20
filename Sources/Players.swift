@@ -39,10 +39,16 @@ enum Player: String, CaseIterable {
         p.arguments = ["-l", "JavaScript", "-e", script]
         p.standardOutput = out
         p.standardError = err
+        let finished = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in finished.signal() }
         do { try p.run() } catch { return (nil, "\(error)") }
+        // A read waiting on a permission prompt would hold everything up, so give up after a few seconds.
+        if finished.wait(timeout: .now() + 6) == .timedOut {
+            p.terminate()
+            return (nil, "timed out (waiting for permission?)")
+        }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
         return (try? JSONDecoder().decode(MusicReading.self, from: data), errText)
     }
 
@@ -51,6 +57,7 @@ enum Player: String, CaseIterable {
         var state: String
         var song: Song?
         var position: Double?
+        var trackID = ""
     }
 
     func parse(_ info: [AnyHashable: Any]) -> Note {
@@ -63,10 +70,34 @@ enum Player: String, CaseIterable {
                         album: info["Album"] as? String ?? "", duration: milliseconds / 1000)
         }
         let position = self == .spotify ? (info["Playback Position"] as? NSNumber)?.doubleValue : nil
-        return Note(state: state, song: song, position: position)
+        return Note(state: state, song: song, position: position, trackID: info["Track ID"] as? String ?? "")
     }
 
-    /// The cover's web address, which Spotify gives for the current song.
+    /// The cover from Spotify's public page for the track. Needs no permission.
+    static func spotifyCover(trackID: String) async -> Data? {
+        let id = trackID.split(separator: ":").last.map(String.init) ?? ""
+        guard !id.isEmpty, !trackID.hasPrefix("spotify:local:") else { return nil }
+        var c = URLComponents(string: "https://open.spotify.com/oembed")!
+        c.queryItems = [URLQueryItem(name: "url", value: "https://open.spotify.com/track/" + id)]
+        guard let url = c.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("Musea", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let thumb = json["thumbnail_url"] as? String else {
+            log("artwork: Spotify page gave no picture")
+            return nil
+        }
+        // Ask for the 640-pixel version of the same picture.
+        let big = thumb.replacingOccurrences(of: "ab67616d00001e02", with: "ab67616d0000b273")
+        for link in [big, thumb] {
+            if let u = URL(string: link), let (img, r) = try? await URLSession.shared.data(for: URLRequest(url: u, timeoutInterval: 10)),
+               (r as? HTTPURLResponse)?.statusCode == 200 { return img }
+        }
+        return nil
+    }
+
+    /// The cover's web address, which Spotify gives for the current song. Needs the Automation permission.
     static func spotifyArtwork(title: String) async -> URL? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .utility).async {

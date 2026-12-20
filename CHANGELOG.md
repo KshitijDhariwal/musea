@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+- Spotify now works without the Automation permission: Muséa follows Spotify's own "now playing" broadcast, and gets the cover from Spotify's public page for the track.
+- Cover lookups give up after 10 seconds instead of a minute.
+- Reading a music app can no longer stall while a permission prompt is waiting.
+- Clearer log lines for what each music app reports.
 ## 0.10
 - New style: Bass, made for rap and heavy 808s. Big words land one or two at a time with a soft spring, every kick pushes the cover out like a speaker cone and sends sound-wave echoes off the words, and the cover becomes a two-colour print in its own colours.
 - New style: Painting. The song paints the cover in, stroke by stroke, faster on the beat. Lyrics are painted in bold white strokes with a dark outline as they're sung.

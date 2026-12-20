@@ -805,6 +805,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var songChangedAt = Date.distantPast
     private var heardFromMusic = false        // the current player has broadcast at least once
     private var player = Player.music
+    private var spotifyTrack = ""
     private var lines: [LyricLine] = []
     private var clock = PlayClock()
     private var lyricsTask: Task<Void, Never>?
@@ -1272,6 +1273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func musicChanged(_ note: Notification) {
         let from: Player = note.name == Player.spotify.notification ? .spotify : .music
         let heard = from.parse(note.userInfo ?? [:])
+        log("heard \(from.name): \(heard.state) \(heard.song?.title ?? "")")
+        if from == .spotify, !heard.trackID.isEmpty { spotifyTrack = heard.trackID }
         if from != player {
             // The other app only takes over when it starts playing.
             guard heard.state == "playing" else { return }
@@ -1320,7 +1323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard from == player else { return }
         guard let r else {
             log("could not read \(from.name): \(error)")
-            if error.contains("-1743") {
+            if error.contains("-1743") && from == .music {
                 setStatus("Allow \(from.name) in System Settings > Privacy & Security > Automation")
             }
             return
@@ -1368,9 +1371,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.lines = found
             self.setStatus(found.isEmpty ? "No timed lyrics: \(new.title)" : "Ready: \(new.title) (\(found.count) lines)")
         }
-        let source = player
+        let source = player, track = spotifyTrack
         themeTask = Task { [weak self] in
-            let art = await Artwork.find(new, from: source)
+            let art = await Artwork.find(new, from: source, spotifyTrack: track)
             guard let self, !Task.isCancelled, self.song == new else { return }
             let id = self.theme.id + 1
             if let art {
@@ -2061,14 +2064,13 @@ struct Art {
 
 enum Artwork {
     /// Asks Music first. Streamed songs often give nothing, so Apple's public song search is the backup.
-    static func find(_ song: Song, from player: Player) async -> Art? {
+    static func find(_ song: Song, from player: Player, spotifyTrack: String) async -> Art? {
         if player == .music, let data = await fromMusic(song.title), let art = make(data) {
             log("artwork: from Music")
             return art
         }
-        if player == .spotify, let link = await Player.spotifyArtwork(title: song.title),
-           let data = try? await URLSession.shared.data(from: link).0, let art = make(data) {
-            log("artwork: from Spotify")
+        if player == .spotify, let data = await Player.spotifyCover(trackID: spotifyTrack), let art = make(data) {
+            log("artwork: from Spotify's page")
             return art
         }
         if let data = await fromSearch(song), let art = make(data) {
@@ -2120,12 +2122,12 @@ enum Artwork {
                         URLQueryItem(name: "entity", value: "song"), URLQueryItem(name: "limit", value: "5"),
                         URLQueryItem(name: "country", value: Locale.current.region?.identifier ?? "US")]
         c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = c.url, let (data, _) = try? await URLSession.shared.data(from: url),
+        guard let url = c.url, let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10)),
               let reply = try? JSONDecoder().decode(SearchReply.self, from: data) else { return nil }
         let wanted = song.cleanTitle.lowercased()
         let hit = reply.results.first { ($0.trackName ?? "").lowercased().hasPrefix(wanted) } ?? reply.results.first
         guard let link = hit?.artworkUrl100, let artURL = URL(string: link.replacingOccurrences(of: "100x100", with: "1000x1000")) else { return nil }
-        return try? await URLSession.shared.data(from: artURL).0
+        return try? await URLSession.shared.data(for: URLRequest(url: artURL, timeoutInterval: 10)).0
     }
 
     private static func make(_ data: Data) -> Art? {
