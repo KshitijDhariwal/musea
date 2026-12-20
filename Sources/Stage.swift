@@ -229,16 +229,19 @@ struct StageView: View {
     private var adjust: some View {
         VStack(alignment: .leading, spacing: 12) {
             let melt = options.style == .melt || options.style == .surprise
+            let beaty = melt || options.style == .bass || options.style == .painting
+            if beaty {
+                slider(options.style == .bass ? "Kick" : "Beat", $options.beat, 0...1)
+            }
             if melt {
-                slider("Beat", $options.beat, 0...1)
                 slider("Photo melt", $options.photoMelt, 0...1)
             }
-            if options.style != .melt {
+            if [.stardust, .constellation, .chaos, .surprise].contains(options.style) {
                 slider("Energy", $options.energy, 0.3...1.7)
             }
-            slider("Background", $options.speed, 0...2.5)
+            slider(options.style == .painting ? "Painting speed" : "Background", $options.speed, 0...2.5)
             slider("Text size", $options.textSize, 0.7...1.2)
-            if melt {
+            if beaty {
                 Toggle("Follow the real beat", isOn: $options.followsBeat)
                     .toggleStyle(.switch)
                     .controlSize(.small)

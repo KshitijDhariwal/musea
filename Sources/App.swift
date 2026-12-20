@@ -102,12 +102,14 @@ struct Theme {
 }
 
 enum LyricStyle: String, CaseIterable, Identifiable {
-    case melt, stardust, constellation, chaos, surprise
+    case melt, bass, painting, stardust, constellation, chaos, surprise
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .melt: return "Melt"
+        case .bass: return "Bass"
+        case .painting: return "Painting"
         case .stardust: return "Stardust"
         case .constellation: return "Song constellation"
         case .chaos: return "Classy chaos"
@@ -117,6 +119,8 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .melt: return "drop"
+        case .bass: return "speaker.wave.3"
+        case .painting: return "paintbrush.pointed"
         case .stardust: return "sparkles"
         case .constellation: return "moon.stars"
         case .chaos: return "textformat.size"
@@ -128,7 +132,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     func resolved(for title: String) -> LyricStyle {
         guard self == .surprise else { return self }
         var d = Dice("style " + title)
-        let all: [LyricStyle] = [.melt, .stardust, .constellation, .chaos]
+        let all: [LyricStyle] = [.melt, .bass, .painting, .stardust, .constellation, .chaos]
         return all[min(all.count - 1, Int(d.next() * Double(all.count)))]
     }
 }
@@ -256,6 +260,9 @@ struct Scene60 {
     var melt: CGImage?
     var meltUnder: CGImage?    // the last song's picture, while the new one fades in
     var meltIn = 1.0
+    var bassImage: CGImage?
+    var bass: BassFrame?
+    var paint: CGImage?
     var dust: CGImage?
     var glyphs: [Glyph] = []
     var finished: [StarChain] = []
@@ -544,6 +551,13 @@ struct LyricsView: View {
             ZStack {
                 if s.style == .melt {
                     melt(s, w, h)
+                } else if s.style == .bass || s.style == .painting, let img = s.style == .bass ? s.bassImage : s.paint {
+                    Image(decorative: img, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: w, height: h)
+                        .clipped()
                 } else {
                     ThemeWash(theme: s.theme, time: s.time, impact: s.impact,
                               darken: s.style == .constellation ? 0.4 : 0.08, showsCover: s.style == .chaos)
@@ -552,7 +566,9 @@ struct LyricsView: View {
                 }
                 Group {
                     switch s.style {
-                    case .melt: EmptyView()
+                    case .melt, .painting: EmptyView()
+                    case .bass:
+                        if let b = s.bass { BassView(frame: b, width: w, height: h) }
                     case .stardust: dust(s)
                     case .constellation: SkyView(scene: s)
                     default: chaos(s, w, h).offset(shake)
@@ -560,7 +576,7 @@ struct LyricsView: View {
                 }
                 .opacity(s.lyricsIn)
                 .blur(radius: 10 * (1 - s.lyricsIn))
-                ClockView(day: s.day, clock: s.clock, height: h, design: s.style == .melt ? .default : .serif,
+                ClockView(day: s.day, clock: s.clock, height: h, design: [.melt, .bass, .painting].contains(s.style) ? .default : .serif,
                           style: s.clockStyle)
                     .position(x: w / 2, y: h * CGFloat(ClockView.centre(s.clockStyle)))
                 if let left = s.previewLeft {
@@ -810,6 +826,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var earOn = false, earWide = false
     private var earSince = Date()
     private var meltNow: MeltLine?, meltBefore: MeltLine?
+    private let bassPainter = BassPainter()
+    private var painter: PaintCanvas?
+    private var bassKey = "", bassText = "", bassLeaving = "", bassID = 0, bassLeftAt = -9.0
     private var meltTheme = -1
     private var meltFlow = 11.0
     private var meltLast: CGImage?, meltUnder: CGImage?
@@ -1642,9 +1661,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         (s.day, s.clock) = clockText(now)
 
         // Each style starts a touch early, so words look on time once they have arrived.
-        followBeat(style == .melt && options.followsBeat && clock.playing && song != nil)
+        followBeat([.melt, .bass, .painting].contains(style) && options.followsBeat && clock.playing && song != nil)
         switch style {
         case .melt: composeMelt(&s, pos + 0.1, now: now, step: step, sample: sample)
+        case .bass: composeBass(&s, pos + 0.05, now: now, sample: sample)
+        case .painting: composePainting(&s, pos + 0.1, now: now, step: step, sample: sample)
         case .stardust: composeDust(&s, pos + 0.45)
         case .constellation: composeSky(&s, pos + 0.2)
         default: composeChaos(&s, pos + 0.12)
@@ -1656,6 +1677,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             log("melt: using a lighter picture to stay smooth")
             meltScale = 1
         }
+    }
+
+    // MARK: Bass and Painting
+
+    /// How hard the music is hitting right now: the last kick, or failing that the last word.
+    private func punch(_ now: Date, sample: Bool, line: Int, age: Double) -> (kick: Double, punch: Double) {
+        let beats = beatsNow(now, sample: sample, line: line, age: age)
+        let last = beats.min { $0.age < $1.age }
+        let kick = last?.age ?? 9
+        let strength = min(1, last?.strength ?? 0)
+        return (kick, exp(-kick * 7) * strength * min(1.3, 0.6 + options.beat * 1.6))
+    }
+
+    /// The words of line `i`, and when each starts after the line does.
+    private func timedWords(_ i: Int) -> ([String], [Double]) {
+        let list = lineText(i).split(separator: " ").map(String.init)
+        guard i >= 0, !list.isEmpty else { return (list, list.map { _ in 0 }) }
+        return (list, Composer.times(list, lineLength: lineLength(i), given: lineWords(i)))
+    }
+
+    /// Big words land one or two at a time, and every kick pushes the cover out.
+    private func composeBass(_ s: inout Scene60, _ pos: Double, now: Date, sample: Bool) {
+        let i = LRC.index(in: stageLines, at: pos)
+        let line = i.map { stageLines[$0].text.isEmpty ? -1 : $0 } ?? -1
+        let lineAge = pos - (i.map { stageLines[$0].time } ?? 0)
+        var hit = punch(now, sample: sample, line: line, age: lineAge)
+        var frame = BassFrame()
+        let (list, times) = timedWords(line)
+        var text = "", key = "", landed = 9.0
+        if line >= 0, let k = times.lastIndex(where: { $0 <= lineAge + 0.03 }) {
+            var shown = [list[k]]
+            // Two quick short words land together.
+            if k > 0, times[k] - times[k - 1] < 0.35, (list[k - 1] + list[k]).count <= 10 { shown = [list[k - 1], list[k]] }
+            text = shown.joined(separator: " ")
+            key = "\(line)-\(k)"
+            landed = lineAge - times[k]
+        } else if line < 0 {
+            text = stageTitle
+            key = "title-\(stageTitle)"
+            landed = lineAge
+        }
+        if key != bassKey {
+            bassLeaving = bassText
+            bassLeftAt = pos
+            bassKey = key
+            bassText = text
+            bassID += 1
+        }
+        // Without a heard beat, each word landing gives a small punch of its own.
+        if !earOn && !sample { hit.punch = max(hit.punch, exp(-landed * 8) * 0.6) }
+        frame.text = text.uppercased()
+        frame.id = bassID
+        frame.age = landed
+        frame.leaving = bassLeaving.uppercased()
+        frame.gone = Motion.smooth((pos - bassLeftAt) / 0.25)
+        frame.kick = hit.kick
+        frame.punch = hit.punch
+        frame.tint = BassPainter.tint(theme.tones)
+        s.bass = frame
+        s.bassImage = bassPainter.picture(theme: theme, size: screenSize, punch: hit.punch, kick: hit.kick,
+                                          flash: 0, time: s.time)
+    }
+
+    /// The song paints the cover in, and its lyrics, stroke by stroke.
+    private func composePainting(_ s: inout Scene60, _ pos: Double, now: Date, step: Double, sample: Bool) {
+        let aspect = screenSize.width / max(1, screenSize.height)
+        if painter == nil || abs((painter?.aspect ?? 0) - aspect) > 0.01 { painter = PaintCanvas(aspect: aspect) }
+        let i = LRC.index(in: stageLines, at: pos)
+        let line = i.map { stageLines[$0].text.isEmpty ? -1 : $0 } ?? -1
+        let start = line >= 0 ? stageLines[line].time : -60
+        let (list, times) = timedWords(line)
+        let hit = punch(now, sample: sample, line: line, age: pos - (i.map { stageLines[$0].time } ?? 0))
+        let songKey = sample ? "sample" : stageTitle + "|" + stageArtist
+        s.paint = painter?.paint(theme: theme, song: songKey + "|\(theme.id)", line: songKey + "|\(line)",
+                                 text: list.joined(separator: " "), times: times, start: start, pos: pos,
+                                 step: step, punch: hit.punch, speed: options.speed, time: s.time)
     }
 
     // MARK: Melt
