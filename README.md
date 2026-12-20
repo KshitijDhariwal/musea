@@ -20,6 +20,8 @@ Needs macOS 15 or later, and Apple Music or Spotify.
 ## Styles
 
 - **Melt**: the cover under moving liquid, with words that surface as they're sung
+- **Bass**: for rap and heavy bass, with huge words and a cover that pumps like a speaker on every kick
+- **Painting**: the song paints the cover in, stroke by stroke, lyrics included
 - **Stardust**: words drawn in drifting light
 - **Song constellation**: each line joins a sky of stars
 - **Classy chaos**: words scattered across the screen
