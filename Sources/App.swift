@@ -827,7 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var earSince = Date()
     private var meltNow: MeltLine?, meltBefore: MeltLine?
     private let bassPainter = BassPainter()
-    private var painter: PaintCanvas?
+    private var canvas: PaintCanvas?
     private var bassKey = "", bassText = "", bassLeaving = "", bassID = 0, bassLeftAt = -9.0
     private var meltTheme = -1
     private var meltFlow = 11.0
@@ -1743,14 +1743,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The song paints the cover in, and its lyrics, stroke by stroke.
     private func composePainting(_ s: inout Scene60, _ pos: Double, now: Date, step: Double, sample: Bool) {
         let aspect = screenSize.width / max(1, screenSize.height)
-        if painter == nil || abs((painter?.aspect ?? 0) - aspect) > 0.01 { painter = PaintCanvas(aspect: aspect) }
+        if canvas == nil || abs((canvas?.aspect ?? 0) - aspect) > 0.01 { canvas = PaintCanvas(aspect: aspect) }
         let i = LRC.index(in: stageLines, at: pos)
         let line = i.map { stageLines[$0].text.isEmpty ? -1 : $0 } ?? -1
         let start = line >= 0 ? stageLines[line].time : -60
         let (list, times) = timedWords(line)
         let hit = punch(now, sample: sample, line: line, age: pos - (i.map { stageLines[$0].time } ?? 0))
         let songKey = sample ? "sample" : stageTitle + "|" + stageArtist
-        s.paint = painter?.paint(theme: theme, song: songKey + "|\(theme.id)", line: songKey + "|\(line)",
+        s.paint = canvas?.paint(theme: theme, song: songKey + "|\(theme.id)", line: songKey + "|\(line)",
                                  text: list.joined(separator: " "), times: times, start: start, pos: pos,
                                  step: step, punch: hit.punch, speed: options.speed, time: s.time)
     }
