@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11
+- A full app: a sidebar with Now playing, Styles, Look, Lyrics, Settings and About.
+- New style: Fog. Your cover behind a fogged-up window; each word is wiped clear as it's sung, drops run down from the letters, and old lines fog back over.
+- Styles page: Melt, Bass and Fog up front; Painting, Stardust, Constellation, Classy chaos and Surprise me under More styles.
+- Recent songs: every song Muséa has seen, whether it found lyrics, and the timing you set.
+- Appearance: Auto, Light or Dark, a background colour (from the cover, six colours, or your own) and an accent colour.
+- Battery saver: on battery or in Low Power Mode, Muséa draws half as often and lets the display sleep; it stops drawing whenever the display is asleep.
+- Songs without timed lyrics now show their plain lyrics, gently paced through the song.
+- Send Feedback opens a GitHub issue with your recent log attached.
+- Permissions at a glance in Settings.
 ## 0.10.1
 - Spotify now works without the Automation permission: Muséa follows Spotify's own "now playing" broadcast, and gets the cover from Spotify's public page for the track.
 - Cover lookups give up after 10 seconds instead of a minute.
