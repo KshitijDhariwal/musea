@@ -58,7 +58,7 @@ struct Palette {
     var accent: Color
     var dark: Bool
 
-    static func make(_ o: Options, cover: Color, scheme: ColorScheme) -> Palette {
+    @MainActor static func make(_ o: Options, cover: Color, scheme: ColorScheme) -> Palette {
         let dark = scheme == .dark
         let base: Color
         switch o.backdrop {
@@ -211,7 +211,7 @@ struct AppWindow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(p == .settings ? "," : nil)
+                .keyboardShortcut(p == .settings ? KeyboardShortcut(",") : nil)
             }
             Spacer()
             miniPlayer(pal)
