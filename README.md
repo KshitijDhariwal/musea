@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/icon.png" width="160" alt="Muséa icon"></p>
 
 <h1 align="center">Muséa</h1>
-<p align="center">Lyrics on your Mac's lock screen, in time with the music.</p>
+<p align="center">Lyrics on your Mac's lock screen, in time with the music.<br><a href="https://kshitijdhariwal.github.io/musea/">kshitijdhariwal.github.io/musea</a></p>
 
 Play a song in Apple Music or Spotify, lock your Mac, and the lyrics appear over your lock screen, word by word. The default style, **Melt**, lays the album cover under a thin liquid layer that moves with the song's real beat.
 
