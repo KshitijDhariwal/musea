@@ -155,6 +155,7 @@ final class Options: ObservableObject {
     @Published var clockStyle: ClockStyle { didSet { store.set(clockStyle.rawValue, forKey: "clockStyle") } }
     @Published var floating: Bool { didSet { store.set(floating, forKey: "floating") } }
     @Published var batterySaver: Bool { didSet { store.set(batterySaver, forKey: "batterySaver") } }
+    @Published var keepAwake: Bool { didSet { store.set(keepAwake, forKey: "keepAwake") } }
     @Published var mode: AppMode { didSet { store.set(mode.rawValue, forKey: "appMode") } }
     @Published var backdrop: String { didSet { store.set(backdrop, forKey: "backdrop") } }      // "cover", a swatch name, or "custom"
     @Published var customColor: String { didSet { store.set(customColor, forKey: "customColor") } }
@@ -182,6 +183,7 @@ final class Options: ObservableObject {
         clockStyle = ClockStyle(rawValue: saved.string(forKey: "clockStyle") ?? "") ?? .auto
         floating = saved.object(forKey: "floating") as? Bool ?? false
         batterySaver = saved.object(forKey: "batterySaver") as? Bool ?? true
+        keepAwake = saved.object(forKey: "keepAwake") as? Bool ?? true
         mode = AppMode(rawValue: saved.string(forKey: "appMode") ?? "") ?? .dark
         backdrop = saved.string(forKey: "backdrop") ?? "cover"
         customColor = saved.string(forKey: "customColor") ?? "#3B2F5C"
@@ -1578,8 +1580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Asks macOS to keep the display on, only while lyrics are showing and music is playing.
     private func refreshAwake() {
         refreshTick()
-        // On battery with the saver on, the display may sleep as usual.
-        let want = window != nil && clock.playing && !saving()
+        let want = window != nil && clock.playing && options.keepAwake
         if want, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
                                                           reason: "Showing lyrics")

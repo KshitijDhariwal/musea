@@ -618,7 +618,11 @@ struct SettingsPage: View {
                             .onChange(of: options.opensAtLogin) { _, on in options.setOpensAtLogin(on) }
                     }
                     Divider()
-                    Row(title: "Battery saver", detail: "On battery: draws half as often and lets the display sleep") {
+                    Row(title: "Keep the screen on while music plays", detail: "On the lock screen, so the lyrics don't go dark") {
+                        toggle($options.keepAwake)
+                    }
+                    Divider()
+                    Row(title: "Battery saver", detail: "On battery: draws half as often. Always stops when the display sleeps") {
                         toggle($options.batterySaver)
                     }
                     Divider()

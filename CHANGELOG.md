@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.1
+- Fixed: on battery, the lock screen went dark after a few seconds. The display stays on again while music plays.
+- New switch in Settings: Keep the screen on while music plays (on by default).
 ## 0.11
 - A full app: a sidebar with Now playing, Styles, Look, Lyrics, Settings and About.
 - New style: Fog. Your cover behind a fogged-up window; each word is wiped clear as it's sung, drops run down from the letters, and old lines fog back over.
