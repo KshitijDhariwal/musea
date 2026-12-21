@@ -191,6 +191,7 @@ final class MeltPainter {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let fogPipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let blank: MTLTexture
     private var soft: MTLTexture?, clear: MTLTexture?, canvas: MTLTexture?
@@ -207,6 +208,8 @@ final class MeltPainter {
             plan.fragmentFunction = library.makeFunction(name: "melt")
             plan.colorAttachments[0].pixelFormat = .rgba8Unorm
             pipeline = try device.makeRenderPipelineState(descriptor: plan)
+            plan.fragmentFunction = library.makeFunction(name: "fog")
+            fogPipeline = try device.makeRenderPipelineState(descriptor: plan)
         } catch {
             log("melt: \(error)")
             return nil
@@ -296,7 +299,7 @@ final class MeltPainter {
     }
 
     /// `values` follow the order of Params in the shader.
-    func draw(width: Int, height: Int, values: [SIMD4<Float>], now: MeltLine?, before: MeltLine?) -> CGImage? {
+    func draw(width: Int, height: Int, values: [SIMD4<Float>], now: MeltLine?, before: MeltLine?, fog: Bool = false) -> CGImage? {
         guard width > 0, height > 0, let soft, let clear else { return nil }
         if canvas?.width != width || canvas?.height != height {
             let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
@@ -310,7 +313,7 @@ final class MeltPainter {
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let pen = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        pen.setRenderPipelineState(pipeline)
+        pen.setRenderPipelineState(fog ? fogPipeline : pipeline)
         pen.setFragmentBytes(values, length: MemoryLayout<SIMD4<Float>>.stride * values.count, index: 0)
         pen.setFragmentSamplerState(sampler, index: 0)
         pen.setFragmentTexture(soft, index: 0)
@@ -655,6 +658,93 @@ fragment meltOutput melt(
     float grain = metal::fract(metal::sin(metal::dot(p_5, metal::float2(12.98, 78.23))) * 43758.5) - 0.5;
     metal::float3 _e369 = col;
     return meltOutput { metal::float4(metal::clamp(_e369 + metal::float3(grain / 255.0), metal::float3(0.0), metal::float3(1.0)), 1.0) };
+}
+
+// MARK: Fog: the cover behind a fogged-up window. Sung words are wiped clear, and drops run from them.
+float fog_hash(metal::float2 p) { return metal::fract(metal::sin(metal::dot(p, metal::float2(127.1, 311.7))) * 43758.5453); }
+float fog_noise(metal::float2 p) {
+    metal::float2 i = metal::floor(p), f = metal::fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return metal::mix(metal::mix(fog_hash(i), fog_hash(i + metal::float2(1.0, 0.0)), f.x),
+                      metal::mix(fog_hash(i + metal::float2(0.0, 1.0)), fog_hash(i + metal::float2(1.0)), f.x), f.y);
+}
+float fog_fbm(metal::float2 p) {
+    float s = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) { s += a * fog_noise(p); p = p * 2.03 + metal::float2(1.7, 9.2); a *= 0.5; }
+    return s;
+}
+/// How long ago the word under `p` was sung (below 0: not yet), and how much letter is there.
+float fog_age(metal::float2 p, metal::float2 size, constant Params& u, metal::sampler s,
+              metal::texture2d<float, metal::access::sample> line, thread float& letter) {
+    metal::float4 t = line.sample(s, p / size, metal::level(0.0));
+    letter = t.x;
+    if (t.y < 0.004) { return -1.0; }
+    int idx = metal::clamp(int(metal::round((t.y * 255.0 - 2.0) / 5.0)), 0, 43);
+    return u.words.inner[idx / 4][idx % 4];
+}
+
+fragment meltOutput fog(
+  metal::float4 place [[position]]
+, constant Params& u [[buffer(0)]]
+, metal::sampler smooth_sampler [[sampler(0)]]
+, metal::texture2d<float, metal::access::sample> soft_photo [[texture(0)]]
+, metal::texture2d<float, metal::access::sample> clear_photo [[texture(1)]]
+, metal::texture2d<float, metal::access::sample> line_now [[texture(2)]]
+, metal::texture2d<float, metal::access::sample> line_before [[texture(3)]]
+) {
+    float unit = 1440.0 / u.screen.x;
+    metal::float2 size = metal::float2(1440.0, u.screen.y * unit);
+    metal::float2 p = place.xy * unit;
+    float t = u.screen.w;
+    float pulse = u.look.x;
+    metal::float3 sharp = richer(crisp(p, size, smooth_sampler, clear_photo), 1.1);
+    float f = 0.80 + 0.14 * fog_fbm(p * 0.0035 + metal::float2(t * 0.03, -t * 0.02)) + 0.06 * pulse;
+    metal::float2 w = metal::float2(fog_fbm(p * 0.01 + 3.0), fog_fbm(p * 0.01 + 7.0)) - 0.5;
+    metal::float3 haze = metal::mix(soft(p + w * 60.0, size, smooth_sampler, soft_photo), metal::float3(0.88, 0.9, 0.93), 0.42) * 1.08;
+    metal::float3 col = metal::mix(sharp * 0.9, haze, f);
+
+    // Little drops of condensation, each a lens.
+    metal::float2 g = p / 17.0;
+    metal::float2 id = metal::floor(g), fr = metal::fract(g) - 0.5;
+    float r = fog_hash(id);
+    metal::float2 o = (metal::float2(fog_hash(id + 3.0), fog_hash(id + 7.0)) - 0.5) * 0.5;
+    float drop = metal::step(0.62, r) * metal::smoothstep(0.12 + 0.16 * fog_hash(id + 1.0), 0.0, metal::length(fr - o));
+    col = metal::mix(col, crisp(p - (fr - o) * 40.0, size, smooth_sampler, clear_photo) * 1.05, drop * 0.85 * f);
+    col += drop * 0.10 * metal::smoothstep(0.05, -0.1, fr.y - o.y);
+
+    // The words being sung, wiped clear.
+    float letter = 0.0;
+    float age = fog_age(p, size, u, smooth_sampler, line_now, letter);
+    float wipe = age >= 0.0 ? letter * metal::smoothstep(0.0, 0.45, age) : 0.0;
+    // Drops running down from wiped letters, in a few thin columns.
+    float column = fog_hash(metal::float2(metal::floor(p.x / 5.0), 9.0));
+    if (column > 0.86 && metal::abs(metal::fract(p.x / 5.0) - 0.5) < 0.3) {
+        for (int k = 1; k <= 10; k++) {
+            float above = 0.0;
+            float a = fog_age(p - metal::float2(0.0, float(k) * 16.0), size, u, smooth_sampler, line_now, above);
+            if (above > 0.5 && a > 0.6) {
+                float len = metal::min(160.0, (a - 0.6) * (30.0 + 40.0 * column));
+                if (float(k) * 16.0 < len) { wipe = metal::max(wipe, 0.9 * (1.0 - float(k) * 16.0 / metal::max(len, 1.0))); }
+                break;
+            }
+        }
+    }
+    float edgeLetter = 0.0;
+    float edgeAge = fog_age(p + metal::float2(-2.0, -2.0), size, u, smooth_sampler, line_now, edgeLetter);
+    float edge = (edgeAge >= 0.0 ? edgeLetter * metal::smoothstep(0.0, 0.45, edgeAge) : 0.0) - wipe;
+
+    // The line before fogs back over, leaving a faint ghost for a moment.
+    float before = line_before.sample(smooth_sampler, p / size, metal::level(0.0)).x;
+    float beforeEdge = line_before.sample(smooth_sampler, (p + metal::float2(-2.0, -2.0)) / size, metal::level(0.0)).x - before;
+    float back = u.look.y, ghost = u.look.z, shown = u.look.w;
+    float clearv = metal::max(wipe, before * (1.0 - back)) * shown;
+    col = metal::mix(col, sharp * 0.92, clearv);
+    col += metal::max(edge, 0.0) * 0.35 * shown + metal::max(beforeEdge, 0.0) * 0.35 * ghost;
+    col -= metal::max(-edge, 0.0) * 0.10 * shown;
+
+    col *= metal::mix(0.72, 1.0, 1.0 - metal::smoothstep(0.35, 1.25, metal::length((p - size * 0.5) / size) * 1.3));
+    float grain = metal::fract(metal::sin(metal::dot(p, metal::float2(12.98, 78.23)) + t) * 43758.5) - 0.5;
+    return meltOutput { metal::float4(metal::clamp(col + metal::float3(grain / 255.0), metal::float3(0.0), metal::float3(1.0)), 1.0) };
 }
 
 

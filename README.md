@@ -20,12 +20,9 @@ Needs macOS 15 or later, and Apple Music or Spotify.
 ## Styles
 
 - **Melt**: the cover under moving liquid, with words that surface as they're sung
+- **Fog**: the cover behind a fogged-up window; each word is wiped clear as it's sung
 - **Bass**: for rap and heavy bass, with huge words and a cover that pumps like a speaker on every kick
-- **Painting**: the song paints the cover in, stroke by stroke, lyrics included
-- **Stardust**: words drawn in drifting light
-- **Song constellation**: each line joins a sky of stars
-- **Classy chaos**: words scattered across the screen
-- **Surprise me**: a different style for each song
+- **More styles**: Painting (the song paints the cover in), Stardust, Constellation, Classy chaos and Surprise me
 
 ## Also
 
@@ -55,6 +52,13 @@ Menu bar icon → **Remove Muséa…**. This deletes the app, its settings and i
 ```
 
 Needs Apple's Command Line Tools (`xcode-select --install`).
+
+## Good to know
+
+- **Muséa is a personal project, not an Apple-approved app.** It draws on the lock screen using a hidden part of macOS. That works today, but a future macOS update could break it until Muséa is updated.
+- **Spotify:** use the desktop app. The web player in a browser can't be followed.
+- **Privacy:** only the song's title and artist leave your Mac, to look up lyrics and covers. The beat is heard on your Mac and never recorded.
+- **Something wrong?** Menu bar icon → Send Feedback… opens a GitHub issue with your recent log attached.
 
 ## Credits
 

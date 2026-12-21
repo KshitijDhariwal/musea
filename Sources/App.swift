@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import CoreImage
+import IOKit.ps
 import ServiceManagement
 import SwiftUI
 import Vision
@@ -102,13 +103,14 @@ struct Theme {
 }
 
 enum LyricStyle: String, CaseIterable, Identifiable {
-    case melt, bass, painting, stardust, constellation, chaos, surprise
+    case melt, bass, fog, painting, stardust, constellation, chaos, surprise
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .melt: return "Melt"
         case .bass: return "Bass"
+        case .fog: return "Fog"
         case .painting: return "Painting"
         case .stardust: return "Stardust"
         case .constellation: return "Song constellation"
@@ -120,6 +122,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         switch self {
         case .melt: return "drop"
         case .bass: return "speaker.wave.3"
+        case .fog: return "cloud.fog"
         case .painting: return "paintbrush.pointed"
         case .stardust: return "sparkles"
         case .constellation: return "moon.stars"
@@ -132,7 +135,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     func resolved(for title: String) -> LyricStyle {
         guard self == .surprise else { return self }
         var d = Dice("style " + title)
-        let all: [LyricStyle] = [.melt, .bass, .painting, .stardust, .constellation, .chaos]
+        let all: [LyricStyle] = [.melt, .bass, .fog, .painting, .stardust, .constellation, .chaos]
         return all[min(all.count - 1, Int(d.next() * Double(all.count)))]
     }
 }
@@ -151,6 +154,11 @@ final class Options: ObservableObject {
     @Published var font: LyricFont { didSet { store.set(font.rawValue, forKey: "font"); Typeface.choice = font } }
     @Published var clockStyle: ClockStyle { didSet { store.set(clockStyle.rawValue, forKey: "clockStyle") } }
     @Published var floating: Bool { didSet { store.set(floating, forKey: "floating") } }
+    @Published var batterySaver: Bool { didSet { store.set(batterySaver, forKey: "batterySaver") } }
+    @Published var mode: AppMode { didSet { store.set(mode.rawValue, forKey: "appMode") } }
+    @Published var backdrop: String { didSet { store.set(backdrop, forKey: "backdrop") } }      // "cover", a swatch name, or "custom"
+    @Published var customColor: String { didSet { store.set(customColor, forKey: "customColor") } }
+    @Published var accent: String { didSet { store.set(accent, forKey: "accent") } }          // "match" or a hex colour
     @Published var opensAtLogin: Bool
     @Published var loginProblem = ""
     @Published var nudge = 0.0          // seconds this song's lyrics are moved earlier (+) or later (-)
@@ -173,6 +181,11 @@ final class Options: ObservableObject {
         font = LyricFont(rawValue: saved.string(forKey: "font") ?? "") ?? .auto
         clockStyle = ClockStyle(rawValue: saved.string(forKey: "clockStyle") ?? "") ?? .auto
         floating = saved.object(forKey: "floating") as? Bool ?? false
+        batterySaver = saved.object(forKey: "batterySaver") as? Bool ?? true
+        mode = AppMode(rawValue: saved.string(forKey: "appMode") ?? "") ?? .dark
+        backdrop = saved.string(forKey: "backdrop") ?? "cover"
+        customColor = saved.string(forKey: "customColor") ?? "#3B2F5C"
+        accent = saved.string(forKey: "accent") ?? "match"
         energy = saved.object(forKey: "energy") as? Double ?? 1
         speed = saved.object(forKey: "speed") as? Double ?? 1
         textSize = saved.object(forKey: "textSize") as? Double ?? 1
@@ -549,7 +562,7 @@ struct LyricsView: View {
             let w: CGFloat = geo.size.width
             let h: CGFloat = geo.size.height
             ZStack {
-                if s.style == .melt {
+                if s.style == .melt || s.style == .fog {
                     melt(s, w, h)
                 } else if s.style == .bass || s.style == .painting, let img = s.style == .bass ? s.bassImage : s.paint {
                     Image(decorative: img, scale: 1)
@@ -566,7 +579,7 @@ struct LyricsView: View {
                 }
                 Group {
                     switch s.style {
-                    case .melt, .painting: EmptyView()
+                    case .melt, .fog, .painting: EmptyView()
                     case .bass:
                         if let b = s.bass { BassView(frame: b, width: w, height: h) }
                     case .stardust: dust(s)
@@ -576,7 +589,7 @@ struct LyricsView: View {
                 }
                 .opacity(s.lyricsIn)
                 .blur(radius: 10 * (1 - s.lyricsIn))
-                ClockView(day: s.day, clock: s.clock, height: h, design: [.melt, .bass, .painting].contains(s.style) ? .default : .serif,
+                ClockView(day: s.day, clock: s.clock, height: h, design: [.melt, .bass, .fog, .painting].contains(s.style) ? .default : .serif,
                           style: s.clockStyle)
                     .position(x: w / 2, y: h * CGFloat(ClockView.centre(s.clockStyle)))
                 if let left = s.previewLeft {
@@ -720,7 +733,8 @@ struct WelcomeView: View {
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Try it").font(.title2.weight(.semibold)).frame(maxWidth: .infinity)
-            Text("1. Play a song in Apple Music or Spotify.")
+            Text("1. Play a song in Apple Music or the Spotify desktop app. (Spotify's web player in a browser can't be followed.)")
+                .fixedSize(horizontal: false, vertical: true)
             Text("2. Lock your Mac with Control + Command + Q.")
             Text("3. Watch the lyrics. Touch the keyboard or trackpad to unlock as usual.")
             HStack {
@@ -791,6 +805,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var iconStill = false
     private var watching: AnyCancellable?
     private var headerView: NSView?
+    let recents = Recents()
+    private let nav = Navigator()
+    private var watchingPage: AnyCancellable?
+    private var screensAsleep = false
+    private var drawEvery = 1.0 / 60
     private var styleItems: [NSMenuItem] = []
     private let pauseItem = NSMenuItem(title: "Pause Muséa", action: nil, keyEquivalent: "")
     private let timingLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -872,6 +891,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         center.addObserver(self, selector: #selector(screenUnlocked),
                            name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
                            suspensionBehavior: .deliverImmediately)
+        let work = NSWorkspace.shared.notificationCenter
+        work.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        work.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(powerChanged),
+                                               name: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil)
         screenSize = NSScreen.screens.first?.frame.size ?? screenSize
         display.screen = screenSize
         // Stay quiet when macOS opens the app at login.
@@ -884,6 +908,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         readMusic()
         updater.start()
         watching = options.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.refreshTimers(); self?.applyMode() }
+        }
+        watchingPage = nav.$page.sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshTimers() }
         }
     }
@@ -948,30 +975,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func openControl() {
         if control == nil {
-            let view = StageView(options: options, display: display, now: nowPlaying,
-                                 tryFullScreen: { [weak self] in self?.startPreview() },
-                                 openWelcome: { [weak self] in self?.openWelcome() })
+            let actions = AppActions(
+                preview: { [weak self] in self?.startPreview() },
+                welcome: { [weak self] in self?.openWelcome() },
+                checkUpdates: { [weak self] in self?.checkForUpdates() },
+                feedback: { [weak self] in self?.sendFeedback() },
+                remove: { [weak self] in self?.removeApp() })
+            let view = AppWindow(options: options, display: display, now: nowPlaying, recents: recents, nav: nav, actions: actions)
             let hosting = NSHostingView(rootView: view)
-            let screen = display.screen
-            let width: CGFloat = 960
-            let size = NSSize(width: width, height: (width * screen.height / max(1, screen.width)).rounded())
-            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: 1180, height: 720)),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Muséa"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
-            w.isMovableByWindowBackground = true
-            w.backgroundColor = .black
-            w.appearance = NSAppearance(named: .darkAqua)
-            w.contentAspectRatio = screen
-            w.contentMinSize = NSSize(width: 640, height: (640 * screen.height / max(1, screen.width)).rounded())
+            w.backgroundColor = .windowBackgroundColor
+            w.contentMinSize = NSSize(width: 940, height: 600)
             w.isReleasedWhenClosed = false
             w.contentView = hosting
             w.delegate = self
-            w.setFrameAutosaveName("MuseaStage")
-            if !w.setFrameUsingName("MuseaStage") { w.center() }
+            w.setFrameAutosaveName("MuseaApp")
+            if !w.setFrameUsingName("MuseaApp") { w.center() }
             control = w
+            applyMode()
         }
         control?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -980,15 +1006,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tick()
     }
 
+    /// Opens the app window on a given page, from the menu bar.
+    private func openPage(_ page: Page) {
+        nav.page = page
+        openControl()
+    }
+
+    private func applyMode() {
+        switch options.mode {
+        case .auto: control?.appearance = nil
+        case .light: control?.appearance = NSAppearance(named: .aqua)
+        case .dark: control?.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Opens a new GitHub issue with the version, macOS and the end of the log filled in.
+    @objc private func sendFeedback() {
+        let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Musea.log")
+        let tail = ((try? String(contentsOf: logURL, encoding: .utf8)) ?? "")
+            .split(separator: "\n", omittingEmptySubsequences: false).suffix(60).joined(separator: "\n")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let body = """
+        **What happened?**
+
+
+        **What did you expect?**
+
+
+        ---
+        Muséa \(version) on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
+        <details><summary>Recent log</summary>
+
+        ```
+        \(tail)
+        ```
+        </details>
+        """
+        var c = URLComponents(string: "https://github.com/KshitijDhariwal/musea/issues/new")!
+        c.queryItems = [URLQueryItem(name: "title", value: "Feedback: "), URLQueryItem(name: "body", value: body)]
+        if let url = c.url { NSWorkspace.shared.open(url) }
+        log("feedback: opened a GitHub issue")
+    }
+
     func windowWillClose(_ notification: Notification) {
         DispatchQueue.main.async { self.refreshTimers() }
     }
 
     private func refreshTimers() {
-        let needed = window != nil || control?.isVisible == true
+        let needed = (window != nil || (control?.isVisible == true && nav.page == .now)) && !screensAsleep
         if needed, drawTimer == nil {
             lastDraw = Date()
-            drawTimer = startTimer(every: 1.0 / 60, #selector(draw))
+            drawEvery = saving() ? 1.0 / 30 : 1.0 / 60
+            if drawEvery > 1.0 / 60 { log("battery saver: drawing 30 times a second") }
+            drawTimer = startTimer(every: drawEvery, #selector(draw))
         } else if !needed, drawTimer != nil {
             drawTimer?.invalidate(); drawTimer = nil
             followBeat(false)
@@ -1084,7 +1154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(floatingItem)
         menu.addItem(.separator())
 
+        menu.addItem(item("Settings…", #selector(openSettingsPage)))
         menu.addItem(item("Welcome Guide", #selector(openWelcome)))
+        menu.addItem(item("Send Feedback…", #selector(sendFeedback)))
         menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
         menu.addItem(item("About Muséa", #selector(showAbout)))
         menu.addItem(item("Remove Muséa…", #selector(removeApp)))
@@ -1213,6 +1285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func lyricsEarlier() { options.shiftLyrics(0.25) }
     @objc private func lyricsLater() { options.shiftLyrics(-0.25) }
     @objc private func lyricsReset() { options.shiftLyrics(-options.nudge) }
+
+    @objc private func openSettingsPage() { openPage(.settings) }
 
     @objc private func checkForUpdates() {
         Task { await updater.check(quietly: false) }
@@ -1366,10 +1440,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let new else { setStatus("Play a song in Apple Music or Spotify"); return }
         setStatus("Finding lyrics: \(new.title)")
         lyricsTask = Task { [weak self] in
-            let found = await Lyrics.find(new)
+            let (found, kind) = await Lyrics.find(new)
             guard let self, !Task.isCancelled, self.song == new else { return }
             self.lines = found
-            self.setStatus(found.isEmpty ? "No timed lyrics: \(new.title)" : "Ready: \(new.title) (\(found.count) lines)")
+            switch kind {
+            case .timed: self.setStatus("Ready: \(new.title) (\(found.count) lines)")
+            case .plain: self.setStatus("Untimed lyrics: \(new.title)")
+            case .none: self.setStatus("No lyrics found: \(new.title)")
+            }
+            self.recents.add(new, source: self.player.name, lyrics: kind.rawValue)
         }
         let source = player, track = spotifyTrack
         themeTask = Task { [weak self] in
@@ -1459,6 +1538,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refreshAwake()
     }
 
+    // MARK: Battery saver
+
+    @objc private func screensSlept() {
+        log("displays asleep: pausing drawing")
+        screensAsleep = true
+        refreshTimers()
+    }
+
+    @objc private func screensWoke() {
+        log("displays awake")
+        screensAsleep = false
+        refreshTimers()
+    }
+
+    @objc private func powerChanged() {
+        DispatchQueue.main.async {
+            self.drawTimer?.invalidate()
+            self.drawTimer = nil
+            self.refreshTimers()
+        }
+    }
+
+    /// Running on battery, or in Low Power Mode, with the battery saver on.
+    private func saving() -> Bool {
+        guard options.batterySaver else { return false }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return true }
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let kind = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else { return false }
+        return kind == kIOPSBatteryPowerValue
+    }
+
     private func startTimer(every seconds: Double, _ action: Selector) -> Timer {
         let t = Timer(timeInterval: seconds, target: self, selector: action, userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
@@ -1468,7 +1578,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Asks macOS to keep the display on, only while lyrics are showing and music is playing.
     private func refreshAwake() {
         refreshTick()
-        let want = window != nil && clock.playing
+        // On battery with the saver on, the display may sleep as usual.
+        let want = window != nil && clock.playing && !saving()
         if want, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
                                                           reason: "Showing lyrics")
@@ -1664,9 +1775,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         (s.day, s.clock) = clockText(now)
 
         // Each style starts a touch early, so words look on time once they have arrived.
-        followBeat([.melt, .bass, .painting].contains(style) && options.followsBeat && clock.playing && song != nil)
+        followBeat([.melt, .bass, .fog, .painting].contains(style) && options.followsBeat && clock.playing && song != nil)
         switch style {
         case .melt: composeMelt(&s, pos + 0.1, now: now, step: step, sample: sample)
+        case .fog: composeMelt(&s, pos + 0.1, now: now, step: step, sample: sample, fog: true)
         case .bass: composeBass(&s, pos + 0.05, now: now, sample: sample)
         case .painting: composePainting(&s, pos + 0.1, now: now, step: step, sample: sample)
         case .stardust: composeDust(&s, pos + 0.45)
@@ -1676,7 +1788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         display.scene = s
         drawCount += 1
         drawSeconds += Date().timeIntervalSince(now)
-        if style == .melt, window != nil, drawCount == 90, meltScale > 1, drawSeconds / 90 > 0.011 {
+        if style == .melt || style == .fog, window != nil, drawCount == 90, meltScale > 1, drawSeconds / 90 > 0.011 {
             log("melt: using a lighter picture to stay smooth")
             meltScale = 1
         }
@@ -1833,7 +1945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// The cover under a thin layer of liquid. Words wait below the surface and rise as they are sung.
-    private func composeMelt(_ s: inout Scene60, _ pos: Double, now: Date, step: Double, sample: Bool) {
+    private func composeMelt(_ s: inout Scene60, _ pos: Double, now: Date, step: Double, sample: Bool, fog: Bool = false) {
         guard let liquid else {
             s.style = .chaos
             composeChaos(&s, pos)
@@ -1881,11 +1993,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for w in meltNow?.words ?? [] where w.index < 44 {
             if current == -2 {
                 let wave: Double = max(0, sin(clockTime * 4 - Double(w.index) * 0.8))
-                risen[w.index] = Float((0.35 + 0.6 * wave) * s.lyricsIn)
+                risen[w.index] = fog ? Float(wave * 0.4) : Float((0.35 + 0.6 * wave) * s.lyricsIn)
                 continue
             }
             let t = age - w.time - 0.06
-            risen[w.index] = Float(Motion.smooth(t / 0.34) * s.lyricsIn)
+            // Fog wants how long ago each word was sung, to wipe it and grow its drops.
+            risen[w.index] = fog ? Float(min(30, max(-1, t))) : Float(Motion.smooth(t / 0.34) * s.lyricsIn)
             if current >= 0, t > 0, t < 2.5 {
                 drops.append((x: (w.x - wide / 2) * unit / 520, y: (w.y - high / 2) * unit / 520, age: t))
             }
@@ -1898,7 +2011,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // The order here must match Params in the shader.
         var values: [SIMD4<Float>] = []
         values.append(four(Double(width), Double(height), meltFlow, clockTime))
-        values.append(four(pulse, melted, 0.35 + 0.65 * power, shine))
+        if fog {
+            values.append(four(pulse, Motion.smooth(age / 0.55), 1 - Motion.smooth(age / 1.2), s.lyricsIn))
+        } else {
+            values.append(four(pulse, melted, 0.35 + 0.65 * power, shine))
+        }
         values.append(four(720, high * unit * 0.54, (meltNow?.halfWidth ?? 60) * unit, (meltNow?.halfHeight ?? 40) * unit))
         values.append(four(Motion.smooth(age / 0.4), Motion.smooth(age / 0.55), 0, 0))
         for n in 0..<3 {
@@ -1911,7 +2028,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             values.append(SIMD4<Float>(risen[n], risen[n + 1], risen[n + 2], risen[n + 3]))
         }
 
-        s.melt = liquid.draw(width: width, height: height, values: values, now: meltNow, before: meltBefore)
+        s.melt = liquid.draw(width: width, height: height, values: values, now: meltNow, before: meltBefore, fog: fog)
         meltLast = s.melt
         s.meltIn = Motion.smooth(now.timeIntervalSince(meltChanged) / 1.2)
         if s.meltIn >= 1 { meltUnder = nil }
@@ -2183,22 +2300,32 @@ enum Artwork {
 // MARK: - Lyrics lookup
 
 enum Lyrics {
-    static func find(_ song: Song) async -> [LyricLine] {
+    enum Kind: String { case timed, plain, none }
+
+    /// Timed lyrics if anyone has made them; otherwise the plain words, paced through the song.
+    static func find(_ song: Song) async -> ([LyricLine], Kind) {
         var params = [("track_name", song.title), ("artist_name", song.artist)]
         if !song.album.isEmpty { params.append(("album_name", song.album)) }
         if song.duration >= 1 { params.append(("duration", String(Int(song.duration.rounded())))) }
+        var plain: String?
         if let data = await get(LyricsURL.make("get", params)),
-           let record = try? JSONDecoder().decode(LyricsRecord.self, from: data),
-           let text = record.syncedLyrics, !text.isEmpty {
-            return LRC.parse(text)
+           let record = try? JSONDecoder().decode(LyricsRecord.self, from: data) {
+            if let text = record.syncedLyrics, !text.isEmpty { return (LRC.parse(text), .timed) }
+            plain = record.plainLyrics
         }
         let search = LyricsURL.make("search", [("track_name", song.cleanTitle), ("artist_name", song.mainArtist)])
         if let data = await get(search),
-           let records = try? JSONDecoder().decode([LyricsRecord].self, from: data),
-           let text = LyricsRecord.best(records, duration: song.duration)?.syncedLyrics {
-            return LRC.parse(text)
+           let records = try? JSONDecoder().decode([LyricsRecord].self, from: data) {
+            if let text = LyricsRecord.best(records, duration: song.duration)?.syncedLyrics {
+                return (LRC.parse(text), .timed)
+            }
+            if plain == nil || plain?.isEmpty == true { plain = LyricsRecord.bestPlain(records, duration: song.duration)?.plainLyrics }
         }
-        return []
+        if let plain, !plain.isEmpty {
+            let paced = PlainLyrics.pace(plain, duration: song.duration)
+            if !paced.isEmpty { return (paced, .plain) }
+        }
+        return ([], .none)
     }
 
     private static func get(_ url: URL) async -> Data? {

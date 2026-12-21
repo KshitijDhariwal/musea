@@ -90,6 +90,15 @@ enum LRC {
 struct LyricsRecord: Decodable {
     var duration: Double?
     var syncedLyrics: String?
+    var plainLyrics: String?
+
+    /// Picks the untimed result closest in length, for songs nobody has timed yet.
+    static func bestPlain(_ all: [LyricsRecord], duration: Double) -> LyricsRecord? {
+        let plain = all.filter { !($0.plainLyrics ?? "").isEmpty }
+        guard duration > 0 else { return plain.first }
+        func gap(_ r: LyricsRecord) -> Double { abs((r.duration ?? 0) - duration) }
+        return plain.filter { gap($0) <= 15 }.min { gap($0) < gap($1) }
+    }
 
     /// Picks the timed result closest in length, so the timing fits this recording.
     static func best(_ all: [LyricsRecord], duration: Double) -> LyricsRecord? {
@@ -97,6 +106,28 @@ struct LyricsRecord: Decodable {
         guard duration > 0 else { return synced.first }
         func gap(_ r: LyricsRecord) -> Double { abs((r.duration ?? 0) - duration) }
         return synced.filter { gap($0) <= 8 }.min { gap($0) < gap($1) }
+    }
+}
+
+/// Untimed lyrics, spread gently through the song: longer lines get longer, and a blank line is a short pause.
+enum PlainLyrics {
+    static func pace(_ text: String, duration: Double) -> [LyricLine] {
+        let rows = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        let words = rows.filter { !$0.isEmpty }
+        guard !words.isEmpty, duration > 20 else { return [] }
+        let start = min(12, duration * 0.07), end = duration * 0.93
+        let weight = { (r: String) -> Double in r.isEmpty ? 4 : Double(max(8, r.count)) }
+        let total = rows.map(weight).reduce(0, +)
+        var out: [LyricLine] = [], at = start
+        var lastBlank = true
+        for r in rows {
+            if r.isEmpty && lastBlank { continue }
+            out.append(LyricLine(time: at, text: r))
+            at += (end - start) * weight(r) / total
+            lastBlank = r.isEmpty
+        }
+        out.append(LyricLine(time: end, text: ""))
+        return out
     }
 }
 

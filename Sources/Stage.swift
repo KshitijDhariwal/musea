@@ -2,23 +2,19 @@
 import SwiftUI
 
 private enum Panel: String, CaseIterable {
-    case adjust, text, timing, settings
+    case adjust, timing
 
     var icon: String {
         switch self {
         case .adjust: return "slider.horizontal.3"
-        case .text: return "textformat"
         case .timing: return "clock.arrow.circlepath"
-        case .settings: return "gearshape"
         }
     }
 
     var name: String {
         switch self {
         case .adjust: return "Adjust"
-        case .text: return "Font & clock"
         case .timing: return "Lyrics timing"
-        case .settings: return "Settings"
         }
     }
 }
@@ -72,7 +68,7 @@ struct StageView: View {
     @ObservedObject var display: Display
     @ObservedObject var now: NowPlaying
     var tryFullScreen: () -> Void
-    var openWelcome: () -> Void
+    var openStyles: () -> Void
 
     @State private var panel: Panel?
     @State private var lastMove = Date()
@@ -90,8 +86,16 @@ struct StageView: View {
                     HStack(alignment: .top) {
                         nowCard
                         Spacer()
+                        HStack(spacing: 6) {
+                            Chip(title: options.enabled ? "Pause Muséa" : "Resume Muséa",
+                                 icon: options.enabled ? "pause.fill" : "play.fill", chosen: !options.enabled) { options.enabled.toggle() }
+                            Chip(title: "Preview", icon: "arrow.up.left.and.arrow.down.right", chosen: false, action: tryFullScreen)
+                                .help("Preview full screen for 20 seconds")
+                        }
+                        .padding(6)
+                        .glass(22, tint)
                     }
-                    .padding(.top, 38)
+                    .padding(.top, 16)
                     .padding(.horizontal, 16)
                     Spacer()
                     if let panel {
@@ -191,19 +195,19 @@ struct StageView: View {
 
     private var dock: some View {
         HStack(spacing: 6) {
-            ForEach(LyricStyle.allCases) { style in
-                Chip(title: options.style == style ? style.name : nil, icon: style.icon,
-                     chosen: options.style == style) { options.style = style }
-                    .help(style.name)
+            ForEach(StylesPage.main) { style in
+                Chip(title: style.name, icon: style.icon, chosen: options.style == style) { options.style = style }
             }
+            if !StylesPage.main.contains(options.style) {
+                Chip(title: options.style.name, icon: options.style.icon, chosen: true) {}
+            }
+            Chip(title: "More", icon: "square.grid.2x2", chosen: false, action: openStyles)
+                .help("All styles")
             Rectangle().fill(.white.opacity(0.2)).frame(width: 0.5, height: 20).padding(.horizontal, 4)
             ForEach(Panel.allCases, id: \.self) { p in
                 Chip(title: nil, icon: p.icon, chosen: panel == p) { panel = panel == p ? nil : p }
                     .help(p.name)
             }
-            Rectangle().fill(.white.opacity(0.2)).frame(width: 0.5, height: 20).padding(.horizontal, 4)
-            Chip(title: nil, icon: "arrow.up.left.and.arrow.down.right", chosen: false, action: tryFullScreen)
-                .help("Preview full screen for 20 seconds")
         }
         .padding(6)
         .glass(22, tint)
@@ -216,103 +220,12 @@ struct StageView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(p.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
             switch p {
-            case .adjust: adjust
-            case .text: text
+            case .adjust: StyleSettings(options: options, display: display).tint(.white)
             case .timing: timing
-            case .settings: settings
             }
         }
         .padding(18)
         .foregroundStyle(.white)
-    }
-
-    private var adjust: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            let melt = options.style == .melt || options.style == .surprise
-            let beaty = melt || options.style == .bass || options.style == .painting
-            if beaty {
-                slider(options.style == .bass ? "Kick" : "Beat", $options.beat, 0...1)
-            }
-            if melt {
-                slider("Photo melt", $options.photoMelt, 0...1)
-            }
-            if [.stardust, .constellation, .chaos, .surprise].contains(options.style) {
-                slider("Energy", $options.energy, 0.3...1.7)
-            }
-            slider(options.style == .painting ? "Painting speed" : "Background", $options.speed, 0...2.5)
-            slider("Text size", $options.textSize, 0.7...1.2)
-            if beaty {
-                Toggle("Follow the real beat", isOn: $options.followsBeat)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .font(.system(size: 12.5))
-                if options.followsBeat && !display.beatNote.isEmpty {
-                    Text(display.beatNote).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Reset") {
-                    options.energy = 1
-                    options.speed = 1
-                    options.textSize = 1
-                    options.beat = 0.25
-                    options.photoMelt = 0.3
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.7))
-            }
-        }
-    }
-
-    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
-            Slider(value: value, in: range).controlSize(.small).tint(.white)
-        }
-    }
-
-    private var text: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                ForEach(LyricFont.allCases) { f in fontTile(f) }
-            }
-            Text("Clock").font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                ForEach(ClockStyle.allCases) { c in
-                    Chip(title: c.name, icon: nil, chosen: options.clockStyle == c) { options.clockStyle = c }
-                }
-            }
-        }
-    }
-
-    private func fontTile(_ f: LyricFont) -> some View {
-        let chosen = options.font == f
-        return Button { options.font = f } label: {
-            VStack(spacing: 4) {
-                Text("Aa").font(sample(f)).frame(height: 30)
-                Text(f.name).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(chosen ? Color.black.opacity(0.7) : Color.white.opacity(0.65))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .foregroundStyle(chosen ? Color.black : Color.white)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(chosen ? Color.white : Color.white.opacity(0.08)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Shows each font as itself, whatever is chosen now.
-    private func sample(_ f: LyricFont) -> Font {
-        let keep = Typeface.choice
-        Typeface.choice = f
-        let font = Typeface.swiftUI(size: 22, weight: .semibold, own: options.style == .melt ? .default : .serif)
-        Typeface.choice = keep
-        return font
     }
 
     private var timing: some View {
@@ -343,28 +256,4 @@ struct StageView: View {
         }
     }
 
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            toggle("Show on lock screen", $options.enabled)
-            toggle("Floating lyrics while unlocked", $options.floating)
-            Toggle("Open when I log in", isOn: $options.opensAtLogin)
-                .toggleStyle(.switch).controlSize(.small).font(.system(size: 12.5))
-                .onChange(of: options.opensAtLogin) { _, on in options.setOpensAtLogin(on) }
-            if !options.loginProblem.isEmpty {
-                Text(options.loginProblem).font(.system(size: 11)).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Button("Welcome guide", action: openWelcome)
-                    .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                Spacer()
-                Text(display.status).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-            }
-            .padding(.top, 4)
-        }
-    }
-
-    private func toggle(_ title: String, _ value: Binding<Bool>) -> some View {
-        Toggle(title, isOn: value).toggleStyle(.switch).controlSize(.small).font(.system(size: 12.5))
-    }
 }
