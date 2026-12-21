@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0
+Muséa is finished. Lyrics on your lock screen, in time with the music, for Apple Music and Spotify, with Melt, Bass, Fog and more. Tested on a friend's Mac, with its own website at kshitijdhariwal.github.io/musea.
+
+Thank you for listening along.
 ## 0.11.1
 - Fixed: on battery, the lock screen went dark after a few seconds. The display stays on again while music plays.
 - New switch in Settings: Keep the screen on while music plays (on by default).
