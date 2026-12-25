@@ -14,7 +14,7 @@ enum OwnPicture {
     static var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Opens a file picker and keeps a copy of the chosen picture.
-    @MainActor static func choose(_ options: Options) {
+    @MainActor @discardableResult static func choose(_ options: Options, useAsStyle: Bool = true) -> Bool {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
@@ -22,23 +22,24 @@ enum OwnPicture {
         panel.message = "Choose a picture for your lock screen"
         panel.prompt = "Use Picture"
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let source = panel.url else { return }
+        guard panel.runModal() == .OK, let source = panel.url else { return false }
         guard let data = try? Data(contentsOf: source),
               let probe = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(probe) > 0 else {
             log("your picture: could not read \(source.lastPathComponent)")
-            return
+            return false
         }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         } catch {
             log("your picture: could not save: \(error)")
-            return
+            return false
         }
         thumb = nil
         options.pictureStamp = Date().timeIntervalSince1970
-        options.style = .picture
+        if useAsStyle { options.style = .picture }
         log("your picture: chose \(source.lastPathComponent)")
+        return true
     }
 
     /// The picture, turned the right way up and no bigger than needed.

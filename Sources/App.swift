@@ -161,6 +161,7 @@ final class Options: ObservableObject {
     @Published var lockControls: Bool { didSet { store.set(lockControls, forKey: "lockControls") } }
     @Published var pictureStamp: Double { didSet { store.set(pictureStamp, forKey: "pictureStamp") } }   // changes when a new picture is chosen
     @Published var pictureDim: Double { didSet { store.set(pictureDim, forKey: "pictureDim") } }
+    @Published var pictureBehind: Bool { didSet { store.set(pictureBehind, forKey: "pictureBehind") } }   // your picture instead of the cover, for every style
     @Published var mode: AppMode { didSet { store.set(mode.rawValue, forKey: "appMode") } }
     @Published var backdrop: String { didSet { store.set(backdrop, forKey: "backdrop") } }      // "cover", a swatch name, or "custom"
     @Published var customColor: String { didSet { store.set(customColor, forKey: "customColor") } }
@@ -192,6 +193,7 @@ final class Options: ObservableObject {
         lockControls = saved.object(forKey: "lockControls") as? Bool ?? false
         pictureStamp = saved.double(forKey: "pictureStamp")
         pictureDim = saved.object(forKey: "pictureDim") as? Double ?? 0.3
+        pictureBehind = saved.object(forKey: "pictureBehind") as? Bool ?? false
         mode = AppMode(rawValue: saved.string(forKey: "appMode") ?? "") ?? .dark
         backdrop = saved.string(forKey: "backdrop") ?? "cover"
         customColor = saved.string(forKey: "customColor") ?? "#3B2F5C"
@@ -849,7 +851,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var songTheme = Theme.blank      // from the song's cover
     private var themeCount = 0
     /// What the styles draw from. The song's own cover, unless Your picture is chosen.
-    private var theme: Theme { songTheme }
+    private var theme: Theme {
+        if options.pictureBehind, let pictureTheme, pictureTheme.key == pictureKey { return pictureTheme.theme }
+        return songTheme
+    }
+    private var pictureTheme: (key: String, theme: Theme)?
+    private var makingPicture = ""
+    private var pictureKey: String { "\(options.pictureStamp)|\(screenSize.width)x\(screenSize.height)" }
+
+    /// Gets your picture ready for the styles, in the background, whenever it or the screen changes.
+    private func preparePictureTheme() {
+        guard options.pictureBehind, OwnPicture.exists else { return }
+        let key = pictureKey
+        guard pictureTheme?.key != key, makingPicture != key else { return }
+        makingPicture = key
+        let screen = screenSize
+        Task.detached(priority: .userInitiated) {
+            let art = OwnPicture.image(maxPixel: 2400).flatMap { Artwork.picture($0, screen: screen) }
+            await MainActor.run { [weak self] in
+                guard let self, self.makingPicture == key else { return }
+                // On failure makingPicture keeps the key, so it isn't tried again until the picture changes.
+                guard let art else { log("your picture: could not prepare it for the styles"); return }
+                self.makingPicture = ""
+                self.themeCount += 1
+                self.pictureTheme = (key, Theme(id: self.themeCount, art: art.blurred, cover: art.cover, tones: art.tones,
+                                                dots: art.dots, photoSoft: art.photoSoft, photoClear: art.photoClear,
+                                                meltShare: art.meltShare))
+                log("your picture: ready behind the styles")
+            }
+        }
+    }
 
     // What is being shown: the real song, or the sample while no music plays.
     private var stageTitle = "", stageArtist = ""
@@ -1693,7 +1724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Shows the lock screen controls for a while after the mouse moves or a key is touched.
     private func controlsWanted(_ now: Date) -> Bool {
         guard song != nil else { return false }
-        let kinds: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .leftMouseDragged, .scrollWheel]
+        let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .scrollWheel]
         let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1000
         return idle < 6 && idle < now.timeIntervalSince(shownAt) - 1
     }
@@ -1721,7 +1752,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func stepAside(_ now: Date) -> Double {
         guard !previewing else { aside = 0; return 0 }
-        let kinds: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .scrollWheel]
+        // With the lock screen controls on, the mouse is for them: only typing (the password) moves the lyrics aside.
+        let kinds: [CGEventType] = options.lockControls ? [.keyDown] : [.keyDown, .mouseMoved, .leftMouseDown, .scrollWheel]
         let idle = kinds.map {
             CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
         }.min() ?? 1000
@@ -1786,6 +1818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if handover >= 0.5 { leaving = nil }
         let style = options.style.resolved(for: stageTitle)
+        preparePictureTheme()
         let key = "\(sample)|\(stageTitle)|\(stageArtist)|\(lines.count)|\(theme.id)|\(style.rawValue)|\(options.textSize)|\(options.font.rawValue)|\(screenSize)|\(window != nil)|\(meltScale)"
         if key != layoutKey {
             layoutKey = key
@@ -2309,8 +2342,35 @@ enum Artwork {
     }
 
     private static func make(_ data: Data) -> Art? {
-        guard let source = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let small = shrink(source, to: 64), let medium = shrink(source, to: 600),
+        guard let source = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return make(image: source)
+    }
+
+    /// Your picture, made ready for the styles. They all show a square cover filling the screen's width,
+    /// so the picture goes into a square in the screen's own shape, with itself filling the rest.
+    static func picture(_ source: CGImage, screen: CGSize) -> Art? {
+        let n = 1600
+        let r = min(1, max(0.3, Double(screen.height) / max(1, Double(screen.width))))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let g = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        g.interpolationQuality = .high
+        let sw = Double(source.width), sh = Double(source.height)
+        func fill(_ rect: CGRect) {
+            let k = max(Double(rect.width) / sw, Double(rect.height) / sh)
+            let w = sw * k, h = sh * k
+            g.draw(source, in: CGRect(x: Double(rect.midX) - w / 2, y: Double(rect.midY) - h / 2, width: w, height: h))
+        }
+        fill(CGRect(x: 0, y: 0, width: n, height: n))
+        let band = CGRect(x: 0, y: Double(n) * (1 - r) / 2, width: Double(n), height: Double(n) * r)
+        g.clip(to: band)
+        fill(band)
+        guard let framed = g.makeImage() else { return nil }
+        return make(image: framed)
+    }
+
+    private static func make(image source: CGImage) -> Art? {
+        guard let small = shrink(source, to: 64), let medium = shrink(source, to: 600),
               let dots = shrink(source, to: DustPainter.side),
               let blurred = soften(small.image, 6), let cover = soften(medium.image, 2.5) else { return nil }
         let bytes = small.bytes

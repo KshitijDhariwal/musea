@@ -414,11 +414,51 @@ struct StylesPage: View {
 
     var body: some View {
         PageFrame(title: "Styles", subtitle: "How lyrics look on your lock screen. Each one uses the song that's playing.") {
+            behind
             grid(StylesPage.main, columns: 4)
             Text("More styles").font(.system(size: 15, weight: .semibold)).padding(.top, 4)
             grid(StylesPage.more, columns: 5)
             Card(pal: pal, title: options.style.name + " settings") {
                 StyleSettings(options: options, display: display)
+            }
+        }
+    }
+
+    /// The album cover or your own picture, under whichever style is chosen.
+    private var behind: some View {
+        Card(pal: pal, title: nil) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Behind the styles").font(.system(size: 13, weight: .semibold))
+                    Text(options.pictureBehind ? "Every style uses your picture instead of the album cover."
+                                               : "Each style uses the album cover of the song that's playing.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if options.pictureBehind {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7).fill(Color.gray.opacity(0.25))
+                        if let own = OwnPicture.thumbnail() {
+                            Image(decorative: own, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                        }
+                    }
+                    .frame(width: 56, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    Button("Change…") { OwnPicture.choose(options, useAsStyle: false) }.controlSize(.small)
+                }
+                Picker("", selection: Binding(
+                    get: { options.pictureBehind },
+                    set: { want in
+                        // Choosing Your picture with none chosen yet asks for one first.
+                        if want && !OwnPicture.exists && !OwnPicture.choose(options, useAsStyle: false) { return }
+                        options.pictureBehind = want
+                    })) {
+                    Text("Album cover").tag(false)
+                    Text("Your picture").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
             }
         }
     }

@@ -257,9 +257,9 @@ final class FloatState: ObservableObject {
     var hide: () -> Void = {}
     private var moveStart: (mouse: NSPoint, frame: NSRect)?
 
-    static let minSize = NSSize(width: 300, height: 64)
+    static let minSize = NSSize(width: 420, height: 84)
     static let maxSize = NSSize(width: 1400, height: 420)
-    static let startSize = NSSize(width: 480, height: 76)
+    static let startSize = NSSize(width: 480, height: 84)
 
     func move() {
         guard let panel else { return }
@@ -438,6 +438,8 @@ final class FloatingLyrics {
         p.isReleasedWhenClosed = false
         p.minSize = FloatState.minSize
         p.maxSize = FloatState.maxSize
+        p.contentMinSize = FloatState.minSize
+        p.contentMaxSize = FloatState.maxSize
         let host = ClickHost(rootView: FloatingView(now: now, state: state))
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
@@ -449,7 +451,10 @@ final class FloatingLyrics {
         let saved = UserDefaults.standard.string(forKey: "floatingFrame").map(NSRectFromString)
         let oldOrigin = UserDefaults.standard.string(forKey: "floatingOrigin").map(NSPointFromString)
         func onScreen(_ r: NSRect) -> Bool { NSScreen.screens.contains { $0.frame.intersects(r.insetBy(dx: 30, dy: 15)) } }
-        if let saved, saved.width >= FloatState.minSize.width, saved.height >= FloatState.minSize.height, onScreen(saved) {
+        if var saved, onScreen(saved) {
+            let w = min(FloatState.maxSize.width, max(FloatState.minSize.width, saved.width))
+            let h = min(FloatState.maxSize.height, max(FloatState.minSize.height, saved.height))
+            saved = NSRect(x: saved.minX, y: saved.maxY - h, width: w, height: h)
             p.setFrame(saved, display: false)
         } else if let oldOrigin, onScreen(NSRect(origin: oldOrigin, size: size)) {
             p.setFrameOrigin(oldOrigin)
