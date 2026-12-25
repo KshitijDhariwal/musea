@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2
+- Your picture behind any style: Styles → Behind the styles → Your picture. Melt, Bass, Fog, Painting and the rest all use your photo instead of the album cover.
+- Lock screen controls: moving the mouse now shows the controls and the lyrics stay. Typing your password still moves the lyrics aside.
+- Floating lyrics can't be made too small any more.
+
 ## 1.1
 - New style: Your picture. Choose any photo from your Mac and the lyrics play over it, the same picture for every song. Styles → Your picture → Choose Picture…
 - Music controls on the lock screen: move the mouse on the lock screen and a small player appears in the bottom-left corner, with previous, play/pause, next and a timeline you can drag. Turn it on in Settings.
