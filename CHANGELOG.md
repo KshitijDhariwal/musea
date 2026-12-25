@@ -1,9 +1,15 @@
 # Changelog
 
+## 1.1
+- New style: Your picture. Choose any photo from your Mac and the lyrics play over it, the same picture for every song. Styles → Your picture → Choose Picture…
+- Music controls on the lock screen: move the mouse on the lock screen and a small player appears in the bottom-left corner, with previous, play/pause, next and a timeline you can drag. Turn it on in Settings.
+- Floating lyrics: drag it anywhere, even over the menu bar; resize it from the corner or edges and the words grow with it; point at it for play, skip and a timeline; a close button and Reset Size.
+
 ## 1.0
 Muséa is finished. Lyrics on your lock screen, in time with the music, for Apple Music and Spotify, with Melt, Bass, Fog and more. Tested on a friend's Mac, with its own website at kshitijdhariwal.github.io/musea.
 
 Thank you for listening along.
+
 ## 0.11.1
 - Fixed: on battery, the lock screen went dark after a few seconds. The display stays on again while music plays.
 - New switch in Settings: Keep the screen on while music plays (on by default).

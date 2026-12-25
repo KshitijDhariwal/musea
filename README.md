@@ -21,12 +21,14 @@ Needs macOS 15 or later, and Apple Music or Spotify.
 
 - **Melt**: the cover under moving liquid, with words that surface as they're sung
 - **Fog**: the cover behind a fogged-up window; each word is wiped clear as it's sung
+- **Your picture**: any photo you choose, with the lyrics over it
 - **Bass**: for rap and heavy bass, with huge words and a cover that pumps like a speaker on every kick
 - **More styles**: Painting (the song paints the cover in), Stardust, Constellation, Classy chaos and Surprise me
 
 ## Also
 
-- **Floating lyrics**: a small line of lyrics above your windows while you work (menu bar icon → Floating Lyrics).
+- **Floating lyrics**: lyrics above your windows while you work, with play and skip controls. Drag and resize it anywhere (menu bar icon → Floating Lyrics).
+- **Lock screen controls**: move the mouse on the lock screen for previous, play/pause, next and a timeline (Settings → Music controls on the lock screen).
 - **Fonts and clocks**: six lyric typefaces and five clock styles.
 - **Rich menu**: the cover, progress and the current line, one click away.
 
