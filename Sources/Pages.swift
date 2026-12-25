@@ -355,6 +355,18 @@ private struct StyleCard: View {
         case .fog:
             photo.blur(radius: 6).overlay(Color.white.opacity(0.5))
             Text("hold me").font(.system(size: 20, weight: .bold)).foregroundStyle(.black.opacity(0.55))
+        case .picture:
+            if let own = OwnPicture.thumbnail() {
+                Image(decorative: own, scale: 1).resizable().aspectRatio(contentMode: .fill).overlay(Color.black.opacity(0.25))
+                Text("hold me").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).shadow(radius: 4)
+            } else {
+                LinearGradient(colors: [Color(white: 0.28), Color(white: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                VStack(spacing: 4) {
+                    Image(systemName: "photo.badge.plus").font(.system(size: 24))
+                    Text("Choose a picture").font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(.white.opacity(0.8))
+            }
         case .painting:
             Color(red: 0.94, green: 0.91, blue: 0.87)
             photo.blur(radius: 1.5).opacity(0.75).mask(
@@ -383,7 +395,7 @@ struct StylesPage: View {
     @ObservedObject var now: NowPlaying
     var pal: Palette
 
-    static let main: [LyricStyle] = [.melt, .bass, .fog]
+    static let main: [LyricStyle] = [.melt, .bass, .fog, .picture]
     static let more: [LyricStyle] = [.painting, .stardust, .constellation, .chaos, .surprise]
 
     static func blurb(_ s: LyricStyle) -> String {
@@ -391,6 +403,7 @@ struct StylesPage: View {
         case .melt: return "Liquid over the cover, moving with the beat"
         case .bass: return "For rap and heavy bass"
         case .fog: return "Words wiped on a fogged-up window"
+        case .picture: return "A photo you choose, with the lyrics over it"
         case .painting: return "The song paints the cover in"
         case .stardust: return "Words drawn in the cover's dots"
         case .constellation: return "Each line becomes stars"
@@ -401,7 +414,7 @@ struct StylesPage: View {
 
     var body: some View {
         PageFrame(title: "Styles", subtitle: "How lyrics look on your lock screen. Each one uses the song that's playing.") {
-            grid(StylesPage.main, columns: 3)
+            grid(StylesPage.main, columns: 4)
             Text("More styles").font(.system(size: 15, weight: .semibold)).padding(.top, 4)
             grid(StylesPage.more, columns: 5)
             Card(pal: pal, title: options.style.name + " settings") {
@@ -433,10 +446,32 @@ struct StyleSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             if beaty { labeledSlider(style == .bass ? "Kick" : "Beat", $options.beat, 0...1) }
             if melt { labeledSlider("Photo melt", $options.photoMelt, 0...1) }
-            if [.stardust, .constellation, .chaos, .surprise].contains(style) {
+            if style == .picture {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.25))
+                        if let own = OwnPicture.thumbnail() {
+                            Image(decorative: own, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Image(systemName: "photo").foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 80, height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text(OwnPicture.exists ? "Stays the same for every song." : "Pick any photo from your Mac.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(OwnPicture.exists ? "Change Picture…" : "Choose Picture…") { OwnPicture.choose(options) }
+                        .controlSize(.small)
+                }
+                labeledSlider("Dim the picture", $options.pictureDim, 0...0.7)
+            }
+            if [.stardust, .constellation, .chaos, .surprise, .picture].contains(style) {
                 labeledSlider("Energy", $options.energy, 0.3...1.7)
             }
-            labeledSlider(style == .painting ? "Painting speed" : style == .fog ? "Fog drift" : "Background", $options.speed, 0...2.5)
+            if style != .picture {
+                labeledSlider(style == .painting ? "Painting speed" : style == .fog ? "Fog drift" : "Background", $options.speed, 0...2.5)
+            }
             if beaty {
                 Toggle("Follow the real beat", isOn: $options.followsBeat).toggleStyle(.switch).controlSize(.small)
                 if options.followsBeat && !display.beatNote.isEmpty {
@@ -446,7 +481,7 @@ struct StyleSettings: View {
             HStack {
                 Spacer()
                 Button("Reset sliders") {
-                    options.energy = 1; options.speed = 1; options.textSize = 1; options.beat = 0.25; options.photoMelt = 0.3
+                    options.energy = 1; options.speed = 1; options.textSize = 1; options.beat = 0.25; options.photoMelt = 0.3; options.pictureDim = 0.3
                 }
                 .controlSize(.small)
             }
@@ -553,7 +588,7 @@ struct LyricsPage: View {
                     }
                 }
                 Card(pal: pal, title: nil) {
-                    Row(title: "Floating lyrics", detail: "A small line above your windows while you work. Drag it anywhere.") {
+                    Row(title: "Floating lyrics", detail: "Above your windows while you work. Drag it anywhere, resize it from the corner, point at it for controls.") {
                         Toggle("", isOn: $options.floating).toggleStyle(.switch).labelsHidden()
                     }
                 }
@@ -616,6 +651,10 @@ struct SettingsPage: View {
                     Row(title: "Open when I log in", detail: options.loginProblem.isEmpty ? nil : options.loginProblem) {
                         Toggle("", isOn: $options.opensAtLogin).toggleStyle(.switch).labelsHidden()
                             .onChange(of: options.opensAtLogin) { _, on in options.setOpensAtLogin(on) }
+                    }
+                    Divider()
+                    Row(title: "Music controls on the lock screen", detail: "Move the mouse on the lock screen to show them") {
+                        toggle($options.lockControls)
                     }
                     Divider()
                     Row(title: "Keep the screen on while music plays", detail: "On the lock screen, so the lyrics don't go dark") {

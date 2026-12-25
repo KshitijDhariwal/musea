@@ -103,7 +103,7 @@ struct Theme {
 }
 
 enum LyricStyle: String, CaseIterable, Identifiable {
-    case melt, bass, fog, painting, stardust, constellation, chaos, surprise
+    case melt, bass, fog, picture, painting, stardust, constellation, chaos, surprise
     var id: String { rawValue }
 
     var name: String {
@@ -111,6 +111,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .melt: return "Melt"
         case .bass: return "Bass"
         case .fog: return "Fog"
+        case .picture: return "Your picture"
         case .painting: return "Painting"
         case .stardust: return "Stardust"
         case .constellation: return "Song constellation"
@@ -123,6 +124,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .melt: return "drop"
         case .bass: return "speaker.wave.3"
         case .fog: return "cloud.fog"
+        case .picture: return "photo"
         case .painting: return "paintbrush.pointed"
         case .stardust: return "sparkles"
         case .constellation: return "moon.stars"
@@ -156,6 +158,9 @@ final class Options: ObservableObject {
     @Published var floating: Bool { didSet { store.set(floating, forKey: "floating") } }
     @Published var batterySaver: Bool { didSet { store.set(batterySaver, forKey: "batterySaver") } }
     @Published var keepAwake: Bool { didSet { store.set(keepAwake, forKey: "keepAwake") } }
+    @Published var lockControls: Bool { didSet { store.set(lockControls, forKey: "lockControls") } }
+    @Published var pictureStamp: Double { didSet { store.set(pictureStamp, forKey: "pictureStamp") } }   // changes when a new picture is chosen
+    @Published var pictureDim: Double { didSet { store.set(pictureDim, forKey: "pictureDim") } }
     @Published var mode: AppMode { didSet { store.set(mode.rawValue, forKey: "appMode") } }
     @Published var backdrop: String { didSet { store.set(backdrop, forKey: "backdrop") } }      // "cover", a swatch name, or "custom"
     @Published var customColor: String { didSet { store.set(customColor, forKey: "customColor") } }
@@ -184,6 +189,9 @@ final class Options: ObservableObject {
         floating = saved.object(forKey: "floating") as? Bool ?? false
         batterySaver = saved.object(forKey: "batterySaver") as? Bool ?? true
         keepAwake = saved.object(forKey: "keepAwake") as? Bool ?? true
+        lockControls = saved.object(forKey: "lockControls") as? Bool ?? false
+        pictureStamp = saved.double(forKey: "pictureStamp")
+        pictureDim = saved.object(forKey: "pictureDim") as? Double ?? 0.3
         mode = AppMode(rawValue: saved.string(forKey: "appMode") ?? "") ?? .dark
         backdrop = saved.string(forKey: "backdrop") ?? "cover"
         customColor = saved.string(forKey: "customColor") ?? "#3B2F5C"
@@ -297,6 +305,8 @@ struct Scene60 {
     var fade = 0.0
     var impact = 0.0
     var calm = false
+    var picture: CGImage?      // Your picture
+    var pictureDim = 0.3
 }
 
 @MainActor
@@ -573,6 +583,8 @@ struct LyricsView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: w, height: h)
                         .clipped()
+                } else if s.style == .picture {
+                    PictureBackdrop(picture: s.picture, theme: s.theme, dim: s.pictureDim, time: s.time)
                 } else {
                     ThemeWash(theme: s.theme, time: s.time, impact: s.impact,
                               darken: s.style == .constellation ? 0.4 : 0.08, showsCover: s.style == .chaos)
@@ -591,7 +603,7 @@ struct LyricsView: View {
                 }
                 .opacity(s.lyricsIn)
                 .blur(radius: 10 * (1 - s.lyricsIn))
-                ClockView(day: s.day, clock: s.clock, height: h, design: [.melt, .bass, .fog, .painting].contains(s.style) ? .default : .serif,
+                ClockView(day: s.day, clock: s.clock, height: h, design: [.melt, .bass, .fog, .painting, .picture].contains(s.style) ? .default : .serif,
                           style: s.clockStyle)
                     .position(x: w / 2, y: h * CGFloat(ClockView.centre(s.clockStyle)))
                 if let left = s.previewLeft {
@@ -797,6 +809,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let updater = Updater()
     private let nowPlaying = NowPlaying()
     private let floating = FloatingLyrics()
+    private let lockControls = LockControls()
+    private var controlsShown = 0.0
+    private var picture: (stamp: Double, image: CGImage?)?
     private var fontItems: [NSMenuItem] = []
     private var clockItems: [NSMenuItem] = []
     private let floatingItem = NSMenuItem(title: "Floating Lyrics", action: nil, keyEquivalent: "")
@@ -831,7 +846,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var clock = PlayClock()
     private var lyricsTask: Task<Void, Never>?
     private var themeTask: Task<Void, Never>?
-    private var theme = Theme.blank
+    private var songTheme = Theme.blank      // from the song's cover
+    private var themeCount = 0
+    /// What the styles draw from. The song's own cover, unless Your picture is chosen.
+    private var theme: Theme { songTheme }
 
     // What is being shown: the real song, or the sample while no music plays.
     private var stageTitle = "", stageArtist = ""
@@ -909,6 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         readMusic()
         updater.start()
+        nowPlaying.control = { [weak self] action in self?.control(action) }
         watching = options.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshTimers(); self?.applyMode() }
         }
@@ -1239,8 +1258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             n.lineID = index ?? -1
             n.line = text
         }
-        if n.cover !== theme.cover { n.cover = theme.cover }
-        let tint = Theme.color(theme.tones[0], maxSaturation: 0.55, brightness: 0.85)
+        if n.cover !== songTheme.cover { n.cover = songTheme.cover }
+        let tint = Theme.color(songTheme.tones[0], maxSaturation: 0.55, brightness: 0.85)
         if n.tint != tint { n.tint = tint }
 
         // The icon flows while music plays and swells on each line, or on each real beat when one is heard.
@@ -1456,12 +1475,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         themeTask = Task { [weak self] in
             let art = await Artwork.find(new, from: source, spotifyTrack: track)
             guard let self, !Task.isCancelled, self.song == new else { return }
-            let id = self.theme.id + 1
+            self.themeCount += 1
+            let id = self.themeCount
             if let art {
-                self.theme = Theme(id: id, art: art.blurred, cover: art.cover, tones: art.tones, dots: art.dots,
+                self.songTheme = Theme(id: id, art: art.blurred, cover: art.cover, tones: art.tones, dots: art.dots,
                                    photoSoft: art.photoSoft, photoClear: art.photoClear, meltShare: art.meltShare)
             } else {
-                self.theme = Theme.invented(id: id, title: new.title)
+                self.songTheme = Theme.invented(id: id, title: new.title)
             }
         }
     }
@@ -1511,6 +1531,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         w.orderFrontRegardless()
         layer?.lift(w.windowNumber)
         window = w
+        if options.lockControls && !previewing, let layer {
+            lockControls.show(now: nowPlaying, screen: screen) { layer.lift($0) }
+        }
+        controlsShown = 0
 
         screenSize = screen.frame.size
         display.screen = screenSize
@@ -1535,6 +1559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         window?.orderOut(nil)
         window = nil
+        lockControls.close()
         display.windowPreview = true
         refreshTimers()
         refreshAwake()
@@ -1665,6 +1690,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Fades our layer away while the keyboard or trackpad is in use, so unlocking looks normal.
     /// A preview on the desktop closes on any key or click, after a short moment.
+    /// Shows the lock screen controls for a while after the mouse moves or a key is touched.
+    private func controlsWanted(_ now: Date) -> Bool {
+        guard song != nil else { return false }
+        let kinds: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .leftMouseDragged, .scrollWheel]
+        let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1000
+        return idle < 6 && idle < now.timeIntervalSince(shownAt) - 1
+    }
+
+    // MARK: Controlling the player
+
+    private func control(_ action: Player.Action) {
+        let who = player
+        log("control: \(action.name) in \(who.name)\(window != nil && !previewing ? ", from the lock screen" : "")")
+        guard who.running else { return }
+        if case .seek(let t) = action {
+            clock = PlayClock(base: t, at: Date(), playing: clock.playing)
+            nowPlaying.elapsed = t.rounded(.down)
+        }
+        who.perform(action) { [weak self] in
+            DispatchQueue.main.async { self?.readMusic() }
+        }
+    }
+
     private func previewTouched(_ now: Date) -> Bool {
         let kinds: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown]
         let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1000
@@ -1698,6 +1746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // wait stops a flicker between songs.
         var presence = 1.0
         let onLock = window != nil && !previewing
+        if onLock { lockControls.update(controlsWanted(now) ? 1 : 0) }
         if clock.playing || !onLock {
             if quietSince != nil { quietSince = nil; shownAt = now }
         } else {
@@ -1763,6 +1812,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         s.energy = options.energy
         s.area = LyricsView.area(textSize: options.textSize)
         s.calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if style == .picture {
+            // Words over a photo stay classy: calmer than Classy chaos.
+            s.energy *= 0.6
+            if picture?.stamp != options.pictureStamp {
+                let side = Int(max(screenSize.width, screenSize.height) * (NSScreen.screens.first?.backingScaleFactor ?? 2))
+                picture = (options.pictureStamp, OwnPicture.image(maxPixel: min(5120, side)))
+                log(picture?.image == nil ? "your picture: none chosen yet" : "your picture: loaded")
+            }
+            s.picture = picture?.image
+            s.pictureDim = options.pictureDim
+        }
         if s.calm { s.energy = min(s.energy, 0.3) }
         let step = min(0.1, now.timeIntervalSince(lastDraw))
         flow += step * options.speed * (s.calm ? 0.15 : 1)

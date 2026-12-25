@@ -52,6 +52,53 @@ enum Player: String, CaseIterable {
         return (try? JSONDecoder().decode(MusicReading.self, from: data), errText)
     }
 
+    /// Things Muséa can ask the player to do.
+    enum Action {
+        case playPause, next, previous
+        case seek(Double)
+
+        var name: String {
+            switch self {
+            case .playPause: return "play/pause"
+            case .next: return "next"
+            case .previous: return "previous"
+            case .seek(let t): return String(format: "seek to %.1f", t)
+            }
+        }
+    }
+
+    /// Sends a command to the player in the background. Uses the same Automation permission as reading.
+    func perform(_ action: Action, done: @escaping @Sendable () -> Void = {}) {
+        let app = self == .music ? "Music" : "Spotify"
+        let body: String
+        switch action {
+        case .playPause: body = "m.playpause();"
+        case .next: body = "m.nextTrack();"
+        // Music's own back button: to the start of the song, or the one before if it has only just begun.
+        case .previous: body = self == .music ? "m.backTrack();" : "m.previousTrack();"
+        case .seek(let t): body = "m.playerPosition = " + String(format: "%.2f", max(0, t)) + ";"
+        }
+        let script = "(() => { const m = Application('\(app)'); if (!m.running()) return 'not running'; \(body) return 'ok'; })()"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process(), err = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-l", "JavaScript", "-e", script]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = err
+            let finished = DispatchSemaphore(value: 0)
+            p.terminationHandler = { _ in finished.signal() }
+            do { try p.run() } catch { log("control: could not run: \(error)"); return }
+            if finished.wait(timeout: .now() + 6) == .timedOut {
+                p.terminate()
+                log("control: \(app) did not answer (waiting for permission?)")
+            } else if p.terminationStatus != 0 {
+                let text = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                log("control: \(app) said no: \(text.trimmingCharacters(in: .whitespacesAndNewlines))")
+            }
+            done()
+        }
+    }
+
     /// What a player's own broadcast says. Each app names things a little differently.
     struct Note {
         var state: String
